@@ -1,5 +1,21 @@
 # macOS roadmap
 
+## Active priorities — 29 November 2026
+
+1. Preserve the known-good local runtime and cache; verify checkpoint integrity (#26).
+2. Reproduce visible world entry and input with an authorized local installation; record stage, exact runtime revision and frame times.
+3. Validate zero-copy and storage candidates (#21, #24) against original synthetic fixtures and physical GPU readback; keep changes isolated until accepted.
+4. Resolve remaining shader translation and DXIL validation failures; retain existing passing fixtures.
+5. Benchmark warm/cold cache, CPU/GPU synchronization and FastWine candidate against the same baseline; reject correctness regressions.
+6. Target sustained 10, 15, 20 and 30 FPS in repeatable gameplay; report median and percentile frame times, stability and hardware. 60 FPS remains aspirational.
+
+Hosted CI is not physical GPU or gameplay validation. No proprietary game data belongs in this repository. Local performance experiments are not automatically integrated.
+
+## Historical roadmap
+
+The dated checklist below is retained as an evidence archive; the active priorities above take precedence.
+
+
 See the [progress report](PROGRESS.md) for completed checks and open work.
 
 ## Primary path · 27 November 2026
