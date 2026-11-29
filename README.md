@@ -1,5 +1,20 @@
 # Leonida-macOS
 
+**Experimental Apple Silicon compatibility and performance research — VIctory-first, D3DMetal-first.**
+
+## Current checkpoint — 29 November 2026
+
+The local operator reports a 30 FPS menu at 720p and a later performance checkpoint of approximately 4.9 FPS (200–220 ms frame time). The latter is not an independently verified gameplay benchmark. Repeatable story entry, visible world rendering and sustained gameplay remain acceptance gates. This is not a native macOS port.
+
+The local performance work includes zero-copy experiments, warm shader cache, internal SSD workspace and D3DMetal 4 evaluation. FastWine/wineserver RBTree changes remain candidates pending build and A/B validation. These local changes are not claimed to be integrated in this repository.
+
+[Roadmap](ROADMAP.md) · [Evidence](PROGRESS.md) · [Contributing](CONTRIBUTING.md) · [CI](https://github.com/fabriziodee/Leonida-macOS/actions)
+
+### Historical evidence (dated checkpoints)
+
+The following records are retained for reproducibility; older status statements do not supersede the current checkpoint above.
+
+
 **3r1’s experimental Apple Silicon compatibility branch of Leonida.** The focus is macOS GPU validation with Vulkan through MoltenVK, plus Wine-based testing of Leonida’s Windows runtime.
 
 [Italiano](#italiano) · [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Upstream README](README.upstream.md)
