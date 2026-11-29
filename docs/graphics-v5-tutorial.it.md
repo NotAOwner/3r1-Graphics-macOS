@@ -34,7 +34,7 @@ bash Setup.command \
   --bottle GraphicsV5
 ```
 
-Il setup scarica la revisione fissata di VIctory, applica le patch Graphics V5, compila la build release x64 e installa il runtime e le DLL in `~/Library/Application Support/3r1/Graphics-V5/bin`. Registra gli hash locali per il controllo all'avvio. Se riesegui il setup con un'installazione integra, aggiorna il percorso del gioco o il nome della bottle senza ricompilare.
+Il setup scarica la revisione fissata di VIctory, applica le patch Graphics V5, compila la build release Windows x64 GNU con Rust 1.98.1 e installa il runtime e le DLL in `~/Library/Application Support/3r1/Graphics-V5/bin`. Registra gli hash locali per il controllo all'avvio. Se riesegui il setup con un'installazione integra, aggiorna il percorso del gioco o il nome della bottle senza ricompilare. La prima compilazione online richiede connessione e spazio disco per sorgenti e output Cargo.
 
 ## 3. Verifica e avvia
 
@@ -68,6 +68,8 @@ bash Setup.command --game-dir "/percorso/alla/cartella/del gioco" \
 bash Play.command --check
 bash Play.command
 ```
+
+L'esempio presuppone un runtime integro già installato; alla prima installazione aggiungi anche `--dxc-dir`.
 
 ### Compilare FastWine 26.3
 
@@ -115,3 +117,17 @@ Se CrossOver è installato altrove, adatta il percorso del collegamento `share/w
 Il launcher è sperimentale, non un porting nativo né una garanzia di giocabilità. Usa solo installazioni autorizzate. Non condividere eseguibili, dati di gioco, chiavi o log non anonimizzati. Il profilo FastWine è facoltativo; per una prima prova usa CrossOver standard. Le istruzioni del launcher e alcuni messaggi di errore possono essere in italiano. La compilazione e l'avvio vanno verificati sul proprio Mac.
 
 Per l'uso avanzato, `bash Setup.command --help` mostra anche `--source-repo` e `--offline` (richiede checkout locale e dipendenze Cargo e toolchain già disponibili). Se usi FastWine, applica la patch a una copia pulita separata dei sorgenti di CrossOver.
+
+## Risoluzione dei problemi
+
+| Problema | Controllo |
+| --- | --- |
+| Eseguibile non trovato | Seleziona la cartella che contiene l'eseguibile, non il singolo file. |
+| CrossOver o bottle non trovati | Controlla la posizione dell'app e crea la bottle a 64 bit con il nome previsto. |
+| DLL DXC mancanti o architettura errata | Usa il pacchetto Windows x64 ufficiale, non ARM64 o x86. |
+| Compilazione fallita | Leggi il log della build; controlla Rustup, Homebrew, MinGW e spazio libero. |
+| Verifica integrità fallita | Ripristina i file originali o usa un'installazione isolata. Non saltare il controllo hash. |
+| Caricamento lento o rendering incompleto | Registra fase, stato cache e log; la compatibilità grafica è sperimentale. |
+| Blocco sessione dopo arresto forzato | Verifica che non esistano sessioni attive e usa `rmdir` solo sulla cartella lock vuota. |
+
+Nelle segnalazioni specifica anche revisione esatta, stato cache, FPS reali di presentazione, frame time e blocchi; separa menu e caricamento dal rendering del mondo. Condividi esclusivamente misure anonimizzate e fixture sintetiche originali.
