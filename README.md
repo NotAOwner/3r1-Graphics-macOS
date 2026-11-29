@@ -12,17 +12,11 @@ Graphics V5 combines mesh-shader output packing with XOR texture recovery for th
 
 [Roadmap](ROADMAP.md) · [Evidence](PROGRESS.md) · [Contributing](CONTRIBUTING.md) · [CI](https://github.com/fabriziodee/Leonida-macOS/actions)
 
-## Captures from local runs
+## Graphics V5 boat capture
 
 **Graphics V5 · Boat sequence (29 November 2026).** The local M1 Max capture shows the boat, waves and sunlight reflected on the water.
 
 ![Graphics V5 boat sequence in daylight, with waves and sun reflections](docs/screenshots/graphics-v5-boat.jpg)
-
-Earlier local VIctory trials reached the prison prologue, a daylight waterfront scene and a nighttime scene. Missing or uneven rendering is visible in these earlier captures.
-
-| Prison prologue · 29 Nov | Daylight waterfront · 29 Nov | Night scene · 28 Nov |
-| --- | --- | --- |
-| ![Prison prologue with lighting and character rendering artifacts](docs/screenshots/prison-prologue.jpg) | ![Daylight waterfront with visible character rendering artifacts](docs/screenshots/daylight-waterfront.jpg) | ![Night scene with minimap and subtitles visible](docs/screenshots/night-scene.jpg) |
 
 ### Historical evidence (dated checkpoints)
 
