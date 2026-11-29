@@ -1,15 +1,17 @@
 # macOS roadmap
 
-## Active priorities — 29 November 2026
+## Active priorities — Graphics V5
 
-1. Preserve the known-good local runtime and cache; verify checkpoint integrity (#26).
-2. Reproduce visible world entry and input with an authorized local installation; record stage, exact runtime revision and frame times.
-3. Validate zero-copy and storage candidates (#21, #24) against original synthetic fixtures and physical GPU readback; keep changes isolated until accepted.
-4. Resolve remaining shader translation and DXIL validation failures; retain existing passing fixtures.
-5. Benchmark warm/cold cache, CPU/GPU synchronization and FastWine candidate against the same baseline; reject correctness regressions.
-6. Target sustained 10, 15, 20 and 30 FPS in repeatable gameplay; report median and percentile frame times, stability and hardware. 60 FPS remains aspirational.
+| Milestone | Acceptance |
+| --- | --- |
+| Repeatable story entry and rendering | Repeat launch, load and a fixed story route on M1 Max with responsive controls, audible story audio and visible geometry, textures, lighting, water and reflections. Reproduce on a second Apple Silicon host. |
+| One hour at 8 FPS median | Run 60 consecutive minutes of story gameplay at ≥8 median real presentation FPS (approximately 125 ms/frame), with no crash, hang or loss of control. Record full-session and early/late metrics, 95th/99th-percentile frame times, memory, swap and any rendering artifacts. Exclude menus/loading from gameplay results. |
+| 10, 15, 20 and 30 FPS | Verify each sustained median separately using the same story route and graphics settings. Retain visual correctness and stability. 60 FPS remains an aspirational target. |
 
-Hosted CI is not physical GPU or gameplay validation. No proprietary game data belongs in this repository. Local performance experiments are not automatically integrated.
+- Preserve the Graphics V5 executable hash, source patches and relevant cache configuration for reproducibility ([checkpoint integrity](https://github.com/fabriziodee/Leonida-macOS/issues/26)).
+- Compare 70% and 55% texture budgets against the same build, warm/cold cache state and story route. Profile residency, streaming, command-list recording/submission and CPU/GPU waits in early and late intervals.
+- Validate ZeroCopy and storage changes with original synthetic fixtures and physical GPU readback. Resolve remaining shader translation and DXIL validity failures and keep existing passing cases. Test FastWine against the same CrossOver baseline ([ZeroCopy](https://github.com/fabriziodee/Leonida-macOS/issues/21), [storage](https://github.com/fabriziodee/Leonida-macOS/issues/24)).
+- Track the [Graphics V5 measurements](docs/graphics-v5-checkpoint.md), physical GPU tests and hosted CI independently.
 
 ## Historical roadmap
 
@@ -94,6 +96,13 @@ Priorità: CI verde, riproduzione indipendente della scena sintetica, revisione 
 - [ ] After the menu milestone, assess loading into gameplay, rendering and memory use.
 
 ## Roadmap in italiano
+
+- [ ] Ripetere avvio, caricamento e percorso in modalità storia, con comandi reattivi, audio e rendering corretto. Riprodurre il risultato su un secondo Mac Apple Silicon.
+- [ ] Completare **60 minuti consecutivi in storia ad almeno 8 FPS mediani reali**. Registrare frame time, memoria, swap ed eventuali stalli o difetti grafici inizio/fine sessione.
+- [ ] Verificare sullo stesso percorso i traguardi a **10, 15, 20 e 30 FPS**. I 60 FPS restano un obiettivo di lungo periodo.
+- [ ] Confrontare budget texture 70% e 55% a parità di build, percorso e stato della cache. Misurare streaming, memoria, invio delle command list e sincronizzazione.
+
+### Checklist storica
 
 Consulta lo [stato di avanzamento](PROGRESS.md#italiano) per i controlli conclusi e le attività aperte.
 

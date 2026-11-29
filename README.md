@@ -2,11 +2,13 @@
 
 **Experimental Apple Silicon compatibility and performance research — VIctory-first, D3DMetal-first.**
 
-## Current checkpoint — 29 November 2026
+## Current checkpoint — Graphics V5 · 29 November 2026
 
-The local operator reports a 30 FPS menu at 720p and a later performance checkpoint of approximately 4.9 FPS (200–220 ms frame time). The latter is not an independently verified gameplay benchmark. Repeatable story entry, visible world rendering and sustained gameplay remain acceptance gates. This is not a native macOS port.
+The local M1 Max (32 GB) trial reached the boat scene through VIctory, CrossOver and D3DMetal. The operator reported that water, reflections and the boat were visible again. The longest recorded world-rendering segment spans **29 min 44 s at a 7.2 FPS median**. A five-minute window reached an 8.0 FPS median, with a peak interval of 9.8 FPS in the longer run. A late window dipped to 1.7 FPS before recovering.
 
-The local performance work includes zero-copy experiments, warm shader cache, internal SSD workspace and D3DMetal 4 evaluation. FastWine/wineserver RBTree changes remain candidates pending build and A/B validation. These local changes are not claimed to be integrated in this repository.
+Graphics V5 combines mesh-shader output packing with XOR texture recovery for the water height map. [Source patches and benchmark details](docs/graphics-v5-checkpoint.md).
+
+**Next milestone** is 60 continuous minutes in story mode with responsive controls, visible world rendering and at least 8 real median FPS. Independent reproduction and that one-hour milestone remain open.
 
 [Roadmap](ROADMAP.md) · [Evidence](PROGRESS.md) · [Contributing](CONTRIBUTING.md) · [CI](https://github.com/fabriziodee/Leonida-macOS/actions)
 
@@ -23,7 +25,7 @@ The following records are retained for reproducibility; older status statements 
 
 With the divergent-loop barrier check enabled, the experimental VIctory candidate translated 423 of 440 reference shaders. Microsoft's validator accepted 417 of those 423. The candidate passed 38 Wave64/Wave32 tests on D3DMetal. Its first title run ended before the first presentation. Story-mode acceptance remains open. [Measurements](PROGRESS.md#m1-max-wave64-and-story-mode-checkpoint--27-november-2026) · [Gameplay milestone](https://github.com/fabriziodee/Leonida-macOS/milestone/1).
 
-## Latest milestone — 27 November 2026: Apple Silicon menu reached
+## Historical milestone — 27 November 2026: Apple Silicon menu reached
 
 **Local operator reports a responsive GTA VI menu on M1 Max (32 GB), macOS 27.3 / CrossOver 26.3 using the experimental VIctory-macOS V6 integration.** Runtime logs record repeated 30.0 FPS (33.3 ms/frame) at 1280×720 in the menu phase and a checkpoint at 2,048 presented frames with 79 shader-cache misses. The local fork baseline is [VIctory-macOS `3f4b775`](https://github.com/pragyaangaur/VIctory-macOS/commit/3f4b775); credit to its authors and [VIctory](https://github.com/Marvisak/VIctory) contributors. This is not a native macOS port or a gameplay benchmark. Full story-mode entry, world rendering, stability and independent reproduction remain unverified. The runtime reported exit 0 after a suspension timeout; this is not evidence of clean shutdown.
 
@@ -97,7 +99,7 @@ See the [test matrix](PROGRESS.md) and [request for Apple Silicon testers](https
 - VIctory is also being evaluated through CrossOver and D3DMetal. The [synthetic smoke test](docs/victory-macos.md) checks the host and exercises the runtime entry path.
 - On the M1 Max, MoltenVK also returned all 4,096 expected pixels for each of two emulated wave64 mesh shaders. [GPU results](PROGRESS.md#gpu-regressions-rechecked-on-24-november)
 
-## Development status and next steps
+## Historical development status
 
 | Workstream | Status |
 | --- | --- |
@@ -123,6 +125,10 @@ Share only original code, synthetic fixtures, and sanitized output. Keep game fi
 Based on [ProjectLeonida/Leonida](https://github.com/ProjectLeonida/Leonida), originally hosted at `ItsNotRexed/Leonida`. See the [original credits](README.upstream.md#credits) and [GPL-3.0 license](LICENSE). Third-party components retain their own license notices.
 
 ## Italiano
+
+**Graphics V5 · 29 novembre 2026.** Sul MacBook Pro M1 Max da 32 GB la prova locale è arrivata alla scena della barca, con acqua e riflessi di nuovo visibili secondo l’operatore. Nei log, il tratto più lungo di rendering del mondo dura 29 min 44 s a **7,2 FPS mediani**. Una finestra di cinque minuti ha raggiunto 8,0 FPS mediani. L’obiettivo aperto è **un’ora consecutiva in modalità storia ad almeno 8 FPS mediani reali**, con comandi reattivi e rendering visibile. [Risultati e patch](docs/graphics-v5-checkpoint.md) · [Obiettivi](ROADMAP.md#active-priorities--graphics-v5).
+
+### Risultati storici
 
 **Stato aggiornato — 25 novembre 2026 (mattina).** Riproduzione indipendente su Mac Studio M4 Max: host D3D12, 16 pixel, loader con uscita 42 e texture da 64 byte confermati nel report; 25 casi f32 e 16 f16 superati su hardware nel nuovo report; soltanto WARP non disponibile. [Report M4](docs/victory-macos.md#independent-m4-max-reproduction--24-november-2026). Il test HTTP asincrono sintetico GDK/LibHttpClient su Apple Silicon/CrossOver risulta superato (HTTP 200, controlli richiesta/risposta e uscita 42); non dimostra compatibilità ABI console o integrazione runtime. [Audit SDK](docs/sdk-dependency-audit.md). PR #13 e #14 integrate; CI e No Game Data superate su `ea1ce88`. Runtime completo e scena su GPU fisica da verificare. VIctory riporta rendering Windows incompleto; nessun avvio reale verificato sul nostro Mac. [Analisi aggiornata e priorità sintetiche](docs/runtime-evidence-2026-11-25.md).
 

@@ -1,5 +1,13 @@
 # macOS progress
 
+## Graphics V5 on M1 Max · 29 November 2026
+
+The operator reached the boat scene locally and reported visible water, reflections and boat geometry. Graphics V5 retains the ordinary mesh-shader recovery and adds pipe-specific XOR addressing for the water height map. The two source patches, runtime baseline and sanitized results are in the [Graphics V5 checkpoint](docs/graphics-v5-checkpoint.md).
+
+The longer 70% texture-budget run recorded 322 world-rendering intervals over **29 min 44 s at a 7.2 FPS median**. The best five-minute segment had an 8.0 FPS median. A ten-sample window later fell to 1.7 FPS / 583.75 ms median and recovered before the session ended. The 55% texture-budget trial recorded 6.7 FPS median over 6 min 28 s of world telemetry with the same executable. The 60-minute story-mode gate and the controlled texture-budget comparison remain open.
+
+Earlier entries record individual builds and tests as measured at the time.
+
 ## M1 Max Wave64 and story-mode checkpoint · 27 November 2026
 
 Local tests used macOS 27.3, CrossOver/GPTK4 and D3DMetal on the 32 GB M1 Max. The integrated candidate uses the VIctory-macOS source at `c8e4f32661cba58c00f9b00a5eb38ce6ad468e44` with local changes. Every reported integrated replay and title trial below used `VICTORY_CAP_BARRIERS=1`.
@@ -189,6 +197,10 @@ sampled the first texture and odd lanes the second. All 32 red-channel values ma
 [Report a real boot attempt](https://github.com/fabriziodee/Leonida-macOS/issues/1)
 
 ## Italiano
+
+**Graphics V5 · 29 novembre 2026.** Rendering del mondo osservato localmente sul M1 Max, con acqua e riflessi riportati nella scena della barca. Il run più lungo ha prodotto 29 min 44 s di telemetria a 7,2 FPS mediani. L’obiettivo di un’ora in storia a 8 FPS mediani è in corso. [Risultati, metodo e patch](docs/graphics-v5-checkpoint.md).
+
+### Risultati storici
 
 **Aggiornamento grafico:** dieci gruppi di esperimenti, 629.760 campioni RGB conformi in 41 frame, 88 draw eseguite e 78 presentazioni DXGI riuscite. Prospettiva con w variabile e filtro bilineare verificati. Tutti i sorgenti sono in main. Quattro livelli mip fisici verificati; restano LOD automatico, compute integrato, scene complesse e stabilità; l'avvio reale del gioco non è verificato.
 
