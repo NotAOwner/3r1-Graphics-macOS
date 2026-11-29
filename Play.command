@@ -1,0 +1,73 @@
+#!/bin/bash
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")" && pwd -P)
+source "$ROOT/scripts/graphics-v5-common.sh"
+BUDGET=70
+CHECK=0
+FAST_SERVER=${GRAPHICS_V5_FAST_SERVER:-}
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --texture-budget)
+            [ "$#" -ge 2 ] || fail 'Indica 70 o 55.'
+            BUDGET=$2; shift 2 ;;
+        --fast-server)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || fail 'Indica il percorso al wineserver.'
+            FAST_SERVER=$2; shift 2 ;;
+        --check) CHECK=1; shift ;;
+        --help|-h)
+            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--check]\n'
+            exit 0 ;;
+        *) fail "Opzione sconosciuta: $1. Usa --help." ;;
+    esac
+done
+case "$BUDGET" in 70|55) ;; *) fail 'Il budget texture deve essere 70 o 55.' ;; esac
+[ -f "$STATE/settings" ] || fail 'Prima esegui Setup.command.'
+{
+    IFS= read -r GAME_DIR
+    IFS= read -r BOTTLE &&
+        { IFS= read -r SAVED_FAST_SERVER || SAVED_FAST_SERVER=; }
+} < "$STATE/settings" || fail 'Configurazione incompleta. Riesegui Setup.command.'
+FAST_SERVER=${FAST_SERVER:-$SAVED_FAST_SERVER}
+validate_inputs
+read_runtime
+validate_fastwine
+printf 'Graphics V5 | bottle %s | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$BUDGET"
+[ "$CHECK" -eq 0 ] || exit 0
+
+umask 077
+mkdir -p "$STATE/cache" "$STATE/data" "$STATE/logs"
+lock="$STATE/session.lock"
+mkdir "$lock" 2>/dev/null || fail "Una sessione è già aperta, oppure è rimasto $lock dopo un arresto forzato."
+trap 'rmdir "$lock"' EXIT
+log=$(mktemp "$STATE/logs/graphics-v5-$(date +%Y%m%d-%H%M%S).XXXXXXXX")
+printf 'Log: %s\n' "$log"
+
+# Ignore inherited profile overrides so the published settings are reproducible.
+for key in ${!VICTORY_@}; do unset "$key"; done
+unset D3DM_ENABLE_METALFX
+export CX_ROOT CX_BOTTLE_PATH="$BOTTLES" WINEPREFIX="$BOTTLES/$BOTTLE"
+export D3DM_MTL4=1 ROSETTA_ADVERTISE_AVX=1 RUST_MIN_STACK=8388608 WINEDEBUG=-all
+export WINEDLLOVERRIDES='mscoree,mshtml=;winedbg.exe=d;d3d12,d3d12core,dxgi=b;dxcompiler,dxil=n,b'
+export VICTORY_GAME_DIR="Z:$GAME_DIR" VICTORY_CACHE_DIR="Z:$STATE/cache" VICTORY_DATA_DIR="Z:$STATE/data"
+export VICTORY_CONSOLE=series-s VICTORY_RESOLUTION=1920x1080 VICTORY_DISPLAY_MODE=1920x1080
+export VICTORY_RENDER_SCALE=0.5 VICTORY_TEXTURE_ROOM_PERCENT="$BUDGET" VICTORY_OWN_UPSCALER=1
+export VICTORY_ALIAS=1 VICTORY_ALIAS_POOL=1 VICTORY_ALIAS_TILES=1 VICTORY_WAVE_PAIRS=1
+export VICTORY_MAC_PRIMITIVE_VARYINGS=1 VICTORY_PER_VERTEX_SOLVED=0 VICTORY_LAND_ECHO=0
+export VICTORY_AMBIENT=1 VICTORY_AUDIO_DOWNMIX=1 VICTORY_INDIRECT_BATCH=1 VICTORY_MAP_THREADS=8
+export VICTORY_JOIN_COPIES=1 VICTORY_PIPELINE_BOOK=0 VICTORY_LOG=info
+
+if [ -n "$FAST_SERVER" ]; then
+    # Start the patched server before the bottle loads a Windows process.
+    "$WINE" --bottle "$BOTTLE" --no-update --ux-app "$FAST_SERVER" -p >> "$log" 2>&1 < /dev/null &
+    for attempt in 1 2 3 4 5; do
+        /usr/sbin/lsof -t "$FAST_SERVER" >/dev/null 2>&1 && break
+        sleep 1
+    done
+    /usr/sbin/lsof -t "$FAST_SERVER" >/dev/null 2>&1 ||
+        fail 'FastWine non risponde. Chiudi i programmi nella bottle e riprova.'
+fi
+
+cd "$BIN"
+/usr/bin/caffeinate -dim "$WINE" --bottle "$BOTTLE" --no-update --cx-app \
+    "$BIN/victory.exe" run "Z:$GAME_DIR/game_scarlett_master.exe" --console series-s --execute >> "$log" 2>&1
