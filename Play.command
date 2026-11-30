@@ -32,7 +32,16 @@ FAST_SERVER=${FAST_SERVER:-$SAVED_FAST_SERVER}
 validate_inputs
 read_runtime
 validate_fastwine
-printf 'Graphics V5 | bottle %s | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$BUDGET"
+D3DM_PLIST="$CX_ROOT/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist"
+D3DM_VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$D3DM_PLIST" 2>/dev/null || printf '')
+D3DM_IS_3=0
+case "$D3DM_VER" in 3|3.*) D3DM_IS_3=1 ;; esac
+
+if [ "$D3DM_IS_3" -eq 1 ]; then
+    printf 'Graphics V5 | bottle %s | D3DMetal %s (compat mode) | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$D3DM_VER" "$BUDGET"
+else
+    printf 'Graphics V5 | bottle %s | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$BUDGET"
+fi
 [ "$CHECK" -eq 0 ] || exit 0
 
 umask 077
@@ -47,13 +56,19 @@ printf 'Log: %s\n' "$log"
 for key in ${!VICTORY_@}; do unset "$key"; done
 unset D3DM_ENABLE_METALFX
 export CX_ROOT CX_BOTTLE_PATH="$BOTTLES" WINEPREFIX="$BOTTLES/$BOTTLE"
-export D3DM_MTL4=1 ROSETTA_ADVERTISE_AVX=1 RUST_MIN_STACK=8388608 WINEDEBUG=-all
+export ROSETTA_ADVERTISE_AVX=1 RUST_MIN_STACK=8388608 WINEDEBUG=-all
 export WINEDLLOVERRIDES='mscoree,mshtml=;winedbg.exe=d;d3d12,d3d12core,dxgi=b;dxcompiler,dxil=n,b'
 export VICTORY_GAME_DIR="Z:$GAME_DIR" VICTORY_CACHE_DIR="Z:$STATE/cache" VICTORY_DATA_DIR="Z:$STATE/data"
 export VICTORY_CONSOLE=series-s VICTORY_RESOLUTION=1920x1080 VICTORY_DISPLAY_MODE=1920x1080
 export VICTORY_RENDER_SCALE=0.5 VICTORY_TEXTURE_ROOM_PERCENT="$BUDGET" VICTORY_OWN_UPSCALER=1
 export VICTORY_ALIAS=1 VICTORY_ALIAS_POOL=1 VICTORY_ALIAS_TILES=1 VICTORY_WAVE_PAIRS=1
-export VICTORY_MAC_PRIMITIVE_VARYINGS=1 VICTORY_PER_VERTEX_SOLVED=0 VICTORY_LAND_ECHO=0
+export VICTORY_PER_VERTEX_SOLVED=0 VICTORY_LAND_ECHO=0
+if [ "$D3DM_IS_3" -eq 1 ]; then
+    # Bundled D3DMetal 3.0 hangs the host GPU fence on primitive-varying / center-linked mesh shaders.
+    export D3DM_MTL4=0 VICTORY_MAC_PRIMITIVE_VARYINGS=0 VICTORY_PER_VERTEX_CENTER=0
+else
+    export D3DM_MTL4=1 VICTORY_MAC_PRIMITIVE_VARYINGS=1
+fi
 export VICTORY_AMBIENT=1 VICTORY_AUDIO_DOWNMIX=1 VICTORY_INDIRECT_BATCH=1 VICTORY_MAP_THREADS=8
 export VICTORY_JOIN_COPIES=1 VICTORY_PIPELINE_BOOK=0 VICTORY_LOG=info
 
