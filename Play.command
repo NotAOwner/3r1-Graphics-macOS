@@ -70,4 +70,4 @@ fi
 
 cd "$BIN"
 /usr/bin/caffeinate -dim "$WINE" --bottle "$BOTTLE" --no-update --cx-app \
-    "$BIN/victory.exe" run "Z:$GAME_DIR/game_scarlett_master.exe" --console series-s --execute >> "$log" 2>&1
+    "Z:$BIN/victory.exe" run "Z:$GAME_DIR/game_scarlett_master.exe" --console series-s --execute >> "$log" 2>&1
