@@ -8,9 +8,9 @@
 | One hour at 8 FPS median | Run 60 consecutive minutes of story gameplay at ≥8 median real presentation FPS (approximately 125 ms/frame), with no crash, hang or loss of control. Record full-session and early/late metrics, 95th/99th-percentile frame times, memory, swap and any rendering artifacts. Exclude menus/loading from gameplay results. |
 | 10, 15, 20 and 30 FPS | Verify each sustained median separately using the same story route and graphics settings. Retain visual correctness and stability. 60 FPS remains an aspirational target. |
 
-- Preserve the Graphics V5 executable hash, source patches and relevant cache configuration for reproducibility ([checkpoint integrity](https://github.com/fabriziodee/Leonida-macOS/issues/26)).
+- Preserve the Graphics V5 executable hash, source patches and relevant cache configuration for reproducibility ([checkpoint integrity](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/26)).
 - Compare 70% and 55% texture budgets against the same build, warm/cold cache state and story route. Profile residency, streaming, command-list recording/submission and CPU/GPU waits in early and late intervals.
-- Validate ZeroCopy and storage changes with original synthetic fixtures and physical GPU readback. Resolve remaining shader translation and DXIL validity failures and keep existing passing cases. Test FastWine against the same CrossOver baseline ([ZeroCopy](https://github.com/fabriziodee/Leonida-macOS/issues/21), [storage](https://github.com/fabriziodee/Leonida-macOS/issues/24)).
+- Validate ZeroCopy and storage changes with original synthetic fixtures and physical GPU readback. Resolve remaining shader translation and DXIL validity failures and keep existing passing cases. Test FastWine against the same CrossOver baseline ([ZeroCopy](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/21), [storage](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/24)).
 - Track the [Graphics V5 measurements](docs/graphics-v5-checkpoint.md), physical GPU tests and hosted CI independently.
 
 ## Historical roadmap
@@ -22,7 +22,7 @@ See the [progress report](PROGRESS.md) for completed checks and open work.
 
 ## Primary path · 27 November 2026
 
-**VIctory-macOS / D3DMetal first.** The V6 menu milestone is locally reported; the runtime is not integrated here. See [PROGRESS](PROGRESS.md), [tester thread #22](https://github.com/fabriziodee/Leonida-macOS/issues/22), and [pinned upstream and alternate backend candidates](docs/apple-silicon-backend-candidates-2026-11-27.md).
+**VIctory-macOS / D3DMetal first.** The V6 menu milestone is locally reported; the runtime is not integrated here. See [PROGRESS](PROGRESS.md), [tester thread #22](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22), and [pinned upstream and alternate backend candidates](docs/apple-silicon-backend-candidates-2026-11-27.md).
 
 - [x] Document local reported 30 FPS menu at 720p; not a gameplay benchmark.
 - [x] Record independent M4 Max integrated synthetic scene 9/9 and combined smoke script pass.
@@ -50,8 +50,8 @@ See the [current runtime evidence review](docs/runtime-evidence-2026-11-25.md). 
 - [ ] Execute and independently validate the merged original synthetic cube from PR #13; do not count pending captures.
 - [x] Record reported standalone desktop SDK asynchronous HTTP loopback validation with a synthetic localhost fixture. [SDK audit](docs/sdk-dependency-audit.md)
 - [ ] Review public, license-compatible generic interoperability fixes from community continuations; reproduce with original synthetic fixtures before adopting. [External project and evidence review](docs/external-project-status-2026-11-24.md).
-- [x] Obtain independent Apple Silicon reproduction of baseline synthetic host/loader and patched texture checks (reported M4 Max; see [issue #1](https://github.com/fabriziodee/Leonida-macOS/issues/1#issuecomment-7142660029)).
-- [x] Repeat M4 Max f16/f32 fixtures with identified hardware adapter (25 + 16 cases reported PASS; [follow-up](https://github.com/fabriziodee/Leonida-macOS/issues/1#issuecomment-7144872577)).
+- [x] Obtain independent Apple Silicon reproduction of baseline synthetic host/loader and patched texture checks (reported M4 Max; see [issue #1](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/1#issuecomment-7142660029)).
+- [x] Repeat M4 Max f16/f32 fixtures with identified hardware adapter (25 + 16 cases reported PASS; [follow-up](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/1#issuecomment-7144872577)).
 - [ ] Repeat revised combined smoke script with positive hardware markers; WARP optional.
 - [ ] Independently reproduce the integrated graphics checkpoint; no game boot claim until authorized, independently reproducible evidence exists.
 
