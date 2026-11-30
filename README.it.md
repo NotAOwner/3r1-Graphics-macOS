@@ -72,6 +72,7 @@ Il profilo usa l'upscaler VIctory; MetalFX interno è disattivato. Il setup veri
 | --- | --- |
 | Installazione e troubleshooting | [Italiano](docs/graphics-v5-tutorial.it.md) / [English](docs/graphics-v5-tutorial.md) |
 | Checkpoint Graphics V5 | [Misure, patch e limiti](docs/graphics-v5-checkpoint.md) |
+| Manifest e riproducibilità del runtime | [Controllo facoltativo, in inglese](docs/graphics-v5-reproducible-build.md) |
 | Storico Leonida | [README originale archiviato](README.leonida-archive.md) |
 | Smoke test e contributi | [Test VIctory](docs/victory-macos.md) / [Contribuire](CONTRIBUTING.md) |
 | Upstream e crediti | [README upstream](README.upstream.md) |

@@ -69,7 +69,8 @@ else
     git -C "$build" init --quiet
     git -C "$build" fetch --quiet --depth=1 -- "$SOURCE_REPO" "$PIN"
     git -C "$build" checkout --quiet --detach "$PIN"
-    patches=("$ROOT/docs/graphics-v5-v4-base.patch" "$ROOT/docs/graphics-v5-xor-water-recovery.patch")
+    patches=()
+    for patch in $PATCHES; do patches+=("$ROOT/$patch"); done
     git -C "$build" apply --check "${patches[@]}"
     git -C "$build" apply "${patches[@]}"
     if [ "${OFFLINE[0]:-}" = --offline ]; then
@@ -87,6 +88,8 @@ else
     mkdir "$build/bin"
     cp "$build/target/x86_64-pc-windows-gnu/release/victory.exe" "$DXC_DIR/dxcompiler.dll" "$DXC_DIR/dxil.dll" "$build/bin/"
     (cd "$build/bin" && /usr/bin/shasum -a 256 victory.exe dxcompiler.dll dxil.dll > runtime.sha256)
+    # Metadata beside the runtime, not part of runtime.sha256: the integrity check is unchanged.
+    write_build_manifest "$build/bin/build-manifest.txt" "$ROOT" "$build/bin/victory.exe" "${RUSTFLAGS:-}"
     [ ! -e "$BIN" ] || fail "Una seconda installazione ha già creato $BIN."
     /bin/mv -n "$build/bin" "$STATE"
     [ ! -e "$build/bin" ] || fail "Installazione concorrente rilevata."

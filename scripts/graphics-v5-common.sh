@@ -39,6 +39,32 @@ read_runtime() {
         fail 'Il controllo di integrità del runtime è fallito. Ripristina i file originali o prepara una nuova cartella con GRAPHICS_V5_HOME.'
 }
 
+PATCHES="docs/graphics-v5-v4-base.patch docs/graphics-v5-xor-water-recovery.patch"
+
+# write_build_manifest OUT ROOT EXE RUSTFLAGS_USED: sanitized build metadata, no paths of the user or the game.
+# The pinned revision, the patches in the order they are applied with their SHA-256, the tool versions, the
+# build command and flags, and the SHA-256 of the unstripped executable it describes.
+write_build_manifest() {
+    local out=$1 root=$2 exe=$3 flags=$4 patch
+    {
+        printf 'format: graphics-v5-build-manifest 1\n'
+        printf 'upstream: %s\n' "$UPSTREAM"
+        printf 'revision: %s\n' "$PIN"
+        for patch in $PATCHES; do
+            printf 'patch: %s %s\n' "$(/usr/bin/shasum -a 256 "$root/$patch" | cut -d' ' -f1)" "$patch"
+        done
+        printf 'rustc: %s\n' "$(rustup run 1.98.1 rustc -V)"
+        printf 'rustc-host: %s\n' "$(rustup run 1.98.1 rustc -vV | sed -n 's/^host: //p')"
+        printf 'cargo: %s\n' "$(rustup run 1.98.1 cargo -V)"
+        printf 'linker: %s\n' "$(x86_64-w64-mingw32-gcc --version | head -n 1)"
+        printf 'binutils: %s\n' "$(x86_64-w64-mingw32-ld --version | head -n 1)"
+        printf 'build: cargo build --release --locked --target x86_64-pc-windows-gnu -p victory\n'
+        printf 'profile.release: debug = "line-tables-only" (upstream Cargo.toml)\n'
+        printf 'rustflags: %s\n' "${flags:-(none)}"
+        printf 'victory.exe: %s\n' "$(/usr/bin/shasum -a 256 "$exe" | cut -d' ' -f1)"
+    } > "$out"
+}
+
 validate_fastwine() {
     [ -n "$FAST_SERVER" ] || return 0
     case "$FAST_SERVER" in
