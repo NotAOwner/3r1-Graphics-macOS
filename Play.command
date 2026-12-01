@@ -72,7 +72,9 @@ trap 'rmdir "$lock"' EXIT
 log=$(mktemp "$STATE/logs/graphics-v5-$(date +%Y%m%d-%H%M%S).XXXXXXXX")
 printf 'Log: %s\n' "$log"
 
-# Ignore inherited profile overrides so the published settings are reproducible.
+# Ignore inherited profile overrides so the published settings are reproducible
+# (preserve explicit VICTORY_FPS_LIMIT only for the opt-in --macos-perf profile).
+OPT_FPS_LIMIT=${VICTORY_FPS_LIMIT:-}
 for key in ${!VICTORY_@}; do unset "$key"; done
 unset D3DM_ENABLE_METALFX
 export CX_ROOT CX_BOTTLE_PATH="$BOTTLES" WINEPREFIX="$BOTTLES/$BOTTLE"
@@ -96,6 +98,13 @@ if [ "$MACOS_PERF" -eq 1 ]; then
     export VICTORY_INDIRECT_BATCH=2 VICTORY_LIST_FAST=1 VICTORY_PIPELINE_EVERY_DRAW=0
     export VICTORY_THIN=1 VICTORY_THIN_MAC=1 VICTORY_THIN_THREADS=10
     export VICTORY_LATE_WAIT_LISTS=1024 VICTORY_HEAP_SYNC_EARLY=0 VICTORY_EARLY_TEXTURES_MS=2
+    export VICTORY_ALIAS_HOLES=1 VICTORY_RELAY=1
+    if [ -n "$OPT_FPS_LIMIT" ]; then
+        case "$OPT_FPS_LIMIT" in
+            *[!0-9]*) fail 'VICTORY_FPS_LIMIT deve essere un numero intero (0 = sbloccato).' ;;
+        esac
+        export VICTORY_FPS_LIMIT="$OPT_FPS_LIMIT"
+    fi
 fi
 
 if [ -n "$FAST_SERVER" ]; then

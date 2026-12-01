@@ -16,6 +16,14 @@ bash Play.command --macos-perf
 
 To return to the existing baseline, use `bash Play.command --check` and `bash Play.command` without the flag. Keep existing baseline files. Both profiles should be tested sequentially, not at the same time in the same bottle.
 
+### Experimental `--macos-perf` runtime options (Waves 1–8)
+
+The `--macos-perf` profile enables `VICTORY_ALIAS_HOLES=1` and `VICTORY_RELAY=1` (alongside the multi-threaded `VICTORY_THIN=1` recording and UMA/D3D12 optimizations in `docs/graphics-v5-macos-perf.patch`, which keeps `victory-shader` untouched so existing shader caches remain valid). By default, `--macos-perf` honors the title's own 30 FPS `SetFrameIntervalX` pacing; to test an uncapped or custom frame cap with `--macos-perf`, pass `VICTORY_FPS_LIMIT=0` (uncapped) or `VICTORY_FPS_LIMIT=60`:
+
+```bash
+VICTORY_FPS_LIMIT=0 bash Play.command --macos-perf
+```
+
 ### D3DMetal backend
 
 The launcher detects the selected D3DMetal version. Version 3 activates the compatibility profile, disabling primitive-varying mesh features and Metal 4; this may reduce visual correctness. Unknown versions retain the previous default and are not proof of compatibility.
@@ -48,4 +56,4 @@ bash Play.command --macos-perf --check
 bash Play.command --macos-perf
 ```
 
-Per tornare alla baseline, avvia senza `--macos-perf`. Non usare contemporaneamente i due profili nella stessa bottle. D3DMetal 3 attiva un profilo compatibile che disabilita Metal 4 e alcune funzionalità mesh, con possibili effetti grafici. L'overlay GPTK è facoltativo e non modifica CrossOver.app: dopo il setup standard, esegui il comando indicato sopra con il percorso assoluto del toolkit ottenuto legalmente. La cartella padre deve esistere e la destinazione deve essere nuova. L'overlay predefinito viene rilevato automaticamente; per tornare al backend integrato, rimuovi la variabile esplicita e usa `GRAPHICS_V5_USE_STOCK_D3DM=1` come nell'esempio inglese. `--check` non verifica il gameplay. Confronta i profili a parità di backend, scena, cache e budget texture; nessun nuovo incremento FPS è ancora dimostrato.
+Per tornare alla baseline, avvia senza `--macos-perf`. Non usare contemporaneamente i due profili nella stessa bottle. Il profilo `--macos-perf` attiva anche `VICTORY_ALIAS_HOLES=1` e `VICTORY_RELAY=1` (senza modificare `victory-shader`, mantenendo valida la cache shader) e rispetta per impostazione predefinita il limite di 30 FPS del titolo; è possibile impostare un limite opzionale tramite `VICTORY_FPS_LIMIT=0` (sbloccato) o `VICTORY_FPS_LIMIT=60` (es. `VICTORY_FPS_LIMIT=0 bash Play.command --macos-perf`). D3DMetal 3 attiva un profilo compatibile che disabilita Metal 4 e alcune funzionalità mesh, con possibili effetti grafici. L'overlay GPTK è facoltativo e non modifica CrossOver.app: dopo il setup standard, esegui il comando indicato sopra con il percorso assoluto del toolkit ottenuto legalmente. La cartella padre deve esistere e la destinazione deve essere nuova. L'overlay predefinito viene rilevato automaticamente; per tornare al backend integrato, rimuovi la variabile esplicita e usa `GRAPHICS_V5_USE_STOCK_D3DM=1` come nell'esempio inglese. `--check` non verifica il gameplay. Confronta i profili a parità di backend, scena, cache e budget texture; nessun nuovo incremento FPS è ancora dimostrato.
