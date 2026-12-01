@@ -99,6 +99,33 @@ if [ "$MACOS_PERF" -eq 1 ]; then
 fi
 
 if [ -n "$FAST_SERVER" ]; then
+    # A standalone wineserver needs its own relative share/wine/nls tree.
+    # Repair missing NLS data in a private copy; never edit the original binary
+    # or the selected CrossOver installation. Reuse a verified copy on later runs.
+    if [ ! -r "$(dirname "$FAST_SERVER")/../share/wine/nls/l_intl.nls" ]; then
+        nls_source="$CX_ROOT/share/wine"
+        [ -r "$nls_source/nls/l_intl.nls" ] ||
+            fail "Dati NLS mancanti nel CrossOver selezionato: $nls_source/nls/l_intl.nls"
+        fast_hash=$(/usr/bin/shasum -a 256 "$FAST_SERVER" | cut -d ' ' -f1)
+        nls_key=$(printf '%s\n%s\n' "$fast_hash" "$nls_source" | /usr/bin/shasum -a 256 | cut -d ' ' -f1)
+        fast_copy="$STATE/fastwine-nls-$nls_key"
+        if [ ! -e "$fast_copy" ] && [ ! -L "$fast_copy" ]; then
+            mkdir "$fast_copy"
+            mkdir "$fast_copy/bin" "$fast_copy/share"
+            cp -p "$FAST_SERVER" "$fast_copy/bin/wineserver"
+            ln -s "$nls_source" "$fast_copy/share/wine"
+        fi
+        [ ! -L "$fast_copy" ] &&
+        [ ! -L "$fast_copy/bin" ] &&
+        [ ! -L "$fast_copy/bin/wineserver" ] &&
+        [ -x "$fast_copy/bin/wineserver" ] &&
+        [ -r "$fast_copy/share/wine/nls/l_intl.nls" ] &&
+        [ "$(readlink "$fast_copy/share/wine")" = "$nls_source" ] &&
+        [ "$(/usr/bin/shasum -a 256 "$fast_copy/bin/wineserver" | cut -d ' ' -f1)" = "$fast_hash" ] ||
+            fail "Copia FastWine NLS non valida: $fast_copy"
+        FAST_SERVER="$fast_copy/bin/wineserver"
+        printf 'FastWine NLS: isolated copy ready.\n' | tee -a "$log"
+    fi
     # lsof can miss a running FastWine executable on macOS. Match the exact
     # executable path and current UID instead of matching a process name.
     fastwine_running() {
