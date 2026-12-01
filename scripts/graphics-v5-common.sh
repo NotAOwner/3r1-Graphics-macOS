@@ -41,6 +41,15 @@ read_runtime() {
 
 PATCHES="docs/graphics-v5-v4-base.patch docs/graphics-v5-xor-water-recovery.patch"
 
+# Keep experimental builds, settings, logs and caches separate from the baseline.
+select_runtime_profile() {
+    if [ "$1" -eq 1 ]; then
+        STATE="${STATE}-macos-perf"
+        BIN="$STATE/bin"
+        PATCHES="$PATCHES docs/graphics-v5-rosetta-wide-stores.patch docs/graphics-v5-macos-perf.patch"
+    fi
+}
+
 # rustflags_record VALUE: what a manifest says about RUSTFLAGS. Never the value itself, which can hold private
 # paths or newlines: "(none)" or its SHA-256, so two builds can still be told apart.
 rustflags_record() {
