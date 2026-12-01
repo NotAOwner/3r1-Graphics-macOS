@@ -82,6 +82,7 @@ The profile uses VIctory upscaling; internal MetalFX is disabled. Setup records 
 | --- | --- |
 | Installation and troubleshooting | [English](docs/graphics-v5-tutorial.md) / [Italiano](docs/graphics-v5-tutorial.it.md) |
 | Graphics V5 checkpoint | [Measurements, patches and limitations](docs/graphics-v5-checkpoint.md) |
+| Runtime build manifest and reproducibility | [Opt-in check, English](docs/graphics-v5-reproducible-build.md) |
 | Leonida project history | [Archived original README](README.leonida-archive.md) |
 | Smoke tests and contributions | [VIctory tests](docs/victory-macos.md) / [Contributing](CONTRIBUTING.md) |
 | Upstream and credits | [Upstream README](README.upstream.md) |
