@@ -62,6 +62,8 @@ Compare the 55% texture budget with the same build:
 bash Play.command --texture-budget 55
 ```
 
+For the merged opt-in Rosetta/CPU/UMA runtime and GPTK overlay, see the [experimental profiles guide](graphics-v5-experimental.md). Keep the standard profile for comparison.
+
 ## 4. Optional FastWine 26.3
 
 Start with standard CrossOver. The reference performance trial used a patched wineserver for CrossOver 26.3. Close other applications in the bottle before using it. Save its absolute executable path with setup to retain the option when launching from Finder.
