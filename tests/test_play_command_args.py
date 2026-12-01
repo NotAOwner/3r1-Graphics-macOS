@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Game-free regression test for Play.command --cx-app argument quoting."""
+
+import hashlib
+import os
+import stat
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PLAY_COMMAND = REPO_ROOT / "Play.command"
+
+
+class TestPlayCommandArgs(unittest.TestCase):
+    def test_bash_syntax(self) -> None:
+        res = subprocess.run(
+            ["bash", "-n", str(PLAY_COMMAND)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_cx_app_uses_quoted_z_drive_path(self) -> None:
+        text = PLAY_COMMAND.read_text(encoding="utf-8")
+        self.assertIn('"Z:$BIN/victory.exe"', text)
+        self.assertIn('"Z:$GAME_DIR/game_scarlett_master.exe"', text)
+
+    @unittest.skipUnless(
+        Path("/usr/bin/caffeinate").is_file() and Path("/usr/bin/shasum").is_file(),
+        "macOS /usr/bin/caffeinate and /usr/bin/shasum required for end-to-end launcher run",
+    )
+    def test_mocked_wine_receives_quoted_z_paths_with_spaces(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="play cmd test ") as tmp:
+            root = Path(tmp)
+            state = root / "Application Support" / "3r1" / "Graphics V5"
+            bin_dir = state / "bin"
+            bottles = root / "CrossOver Bottles"
+            bottle = "GraphicsV5"
+            (bottles / bottle / "drive_c").mkdir(parents=True)
+            game_dir = root / "Game Dir With Spaces"
+            game_dir.mkdir(parents=True)
+            (game_dir / "game_scarlett_master.exe").write_bytes(b"stub")
+
+            bin_dir.mkdir(parents=True)
+            checksums = []
+            for name in ("victory.exe", "dxcompiler.dll", "dxil.dll"):
+                payload = f"stub-{name}\n".encode()
+                (bin_dir / name).write_bytes(payload)
+                digest = hashlib.sha256(payload).hexdigest()
+                checksums.append(f"{digest}  {name}\n")
+            (bin_dir / "runtime.sha256").write_text("".join(checksums), encoding="utf-8")
+            (state / "settings").write_text(f"{game_dir}\n{bottle}\n\n", encoding="utf-8")
+
+            cx_app = root / "CrossOver App.app"
+            wine = cx_app / "Contents" / "SharedSupport" / "CrossOver" / "bin" / "wine"
+            wine.parent.mkdir(parents=True)
+            argv_dump = root / "wine_argv.txt"
+            wine.write_text(
+                "#!/bin/sh\n"
+                f'printf "%s\\n" "$@" > "{argv_dump}"\n'
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            wine.chmod(wine.stat().st_mode | stat.S_IXUSR)
+
+            env = os.environ.copy()
+            env["GRAPHICS_V5_HOME"] = str(state)
+            env["GRAPHICS_V5_BOTTLES"] = str(bottles)
+            env["GRAPHICS_V5_CROSSOVER_APP"] = str(cx_app)
+
+            res = subprocess.run(
+                ["bash", str(PLAY_COMMAND)],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
+            self.assertTrue(argv_dump.is_file(), "mock wine launcher was not invoked")
+
+            argv = argv_dump.read_text(encoding="utf-8").splitlines()
+            expected_bin = f"Z:{bin_dir}/victory.exe"
+            expected_game = f"Z:{game_dir}/game_scarlett_master.exe"
+            self.assertEqual(
+                argv,
+                [
+                    "--bottle",
+                    bottle,
+                    "--no-update",
+                    "--cx-app",
+                    expected_bin,
+                    "run",
+                    expected_game,
+                    "--console",
+                    "series-s",
+                    "--execute",
+                ],
+            )
+            self.assertFalse((state / "session.lock").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
