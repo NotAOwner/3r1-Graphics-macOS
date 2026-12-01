@@ -1,4 +1,4 @@
-# Contributing to Leonida-macOS
+# Contributing to 3r1 Graphics macOS
 
 Open a macOS issue to coordinate before starting a substantial change. Include the commit, Apple Silicon chip, macOS version, graphics backend, Wine version when relevant, and the command you used. Submit focused pull requests with a synthetic test or documented verification steps. Identify any AI assistance when reporting testing or submitting changes. Share sanitized output only.
 
