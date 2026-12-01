@@ -60,6 +60,8 @@ Per provare il profilo al 55% con la stessa build:
 bash Play.command --texture-budget 55
 ```
 
+Per il runtime facoltativo Rosetta/CPU/UMA e l'overlay GPTK, consulta la [guida ai profili sperimentali](graphics-v5-experimental.md). Conserva la baseline per i confronti.
+
 ## 4. FastWine 26.3 (facoltativo)
 
 Inizia con CrossOver standard. Per usare il wineserver FastWine compilato per CrossOver 26.3 sullo stesso Mac, esci dagli altri programmi nella bottle. Salva il percorso nel setup per averlo anche quando avvii dal Finder.
