@@ -32,7 +32,30 @@ FAST_SERVER=${FAST_SERVER:-$SAVED_FAST_SERVER}
 validate_inputs
 read_runtime
 validate_fastwine
-printf 'Graphics V5 | bottle %s | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$BUDGET"
+GPTK_OVERLAY_CX_ROOT=${GRAPHICS_V5_GPTK_CX_ROOT:-}
+if [ -n "$GPTK_OVERLAY_CX_ROOT" ]; then
+    case "$GPTK_OVERLAY_CX_ROOT" in
+        *$'\n'*|*$'\r'*) fail 'GRAPHICS_V5_GPTK_CX_ROOT deve stare su una sola riga.' ;;
+        /*) ;;
+        *) fail 'GRAPHICS_V5_GPTK_CX_ROOT deve essere un percorso assoluto.' ;;
+    esac
+    [ -f "$GPTK_OVERLAY_CX_ROOT/lib64/apple_gptk/external/libd3dshared.dylib" ] &&
+    [ -f "$GPTK_OVERLAY_CX_ROOT/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist" ] ||
+        fail "Overlay D3DMetal incompleto: $GPTK_OVERLAY_CX_ROOT."
+elif [ "${GRAPHICS_V5_USE_STOCK_D3DM:-0}" != "1" ]; then
+    DEFAULT_GPTK_OVERLAY="$(dirname "$STATE")/cxroot-gptk4"
+    if [ -f "$DEFAULT_GPTK_OVERLAY/lib64/apple_gptk/external/libd3dshared.dylib" ] &&
+       [ -f "$DEFAULT_GPTK_OVERLAY/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist" ]; then
+        GPTK_OVERLAY_CX_ROOT=$DEFAULT_GPTK_OVERLAY
+    fi
+fi
+if [ -n "$GPTK_OVERLAY_CX_ROOT" ]; then
+    D3DM_PLIST="$GPTK_OVERLAY_CX_ROOT/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist"
+    D3DM_VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$D3DM_PLIST" 2>/dev/null || printf 'overlay')
+    printf 'Graphics V5 | bottle %s | D3DMetal %s (overlay) | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$D3DM_VER" "$BUDGET"
+else
+    printf 'Graphics V5 | bottle %s | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$BUDGET"
+fi
 [ "$CHECK" -eq 0 ] || exit 0
 
 umask 077
@@ -69,5 +92,8 @@ if [ -n "$FAST_SERVER" ]; then
 fi
 
 cd "$BIN"
+if [ -n "$GPTK_OVERLAY_CX_ROOT" ]; then
+    export CX_ENV="CX_ROOT=\"$GPTK_OVERLAY_CX_ROOT\" CX_APPLEGPTK_LIBD3DSHARED_PATH=\"$GPTK_OVERLAY_CX_ROOT/lib64/apple_gptk/external/libd3dshared.dylib\""
+fi
 /usr/bin/caffeinate -dim "$WINE" --bottle "$BOTTLE" --no-update --cx-app \
     "$BIN/victory.exe" run "Z:$GAME_DIR/game_scarlett_master.exe" --console series-s --execute >> "$log" 2>&1
