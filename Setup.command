@@ -38,6 +38,7 @@ while [ "$#" -gt 0 ]; do
         *) fail "Opzione sconosciuta: $1. Usa --help." ;;
     esac
 done
+select_runtime_profile "$MACOS_PERF"
 if [ -z "$GAME_DIR" ]; then
     [ -t 0 ] || fail 'Indica --game-dir.'
     read -r -p 'Percorso assoluto della cartella del gioco: ' GAME_DIR
@@ -72,17 +73,11 @@ else
     git -C "$build" init --quiet
     git -C "$build" fetch --quiet --depth=1 -- "$SOURCE_REPO" "$PIN"
     git -C "$build" checkout --quiet --detach "$PIN"
-    patches=("$ROOT/docs/graphics-v5-v4-base.patch" "$ROOT/docs/graphics-v5-xor-water-recovery.patch")
-    if [ "$MACOS_PERF" -eq 1 ]; then
-        patches+=(
-            "$ROOT/docs/graphics-v5-rosetta-wide-stores.patch"
-            "$ROOT/docs/graphics-v5-macos-perf.patch"
-        )
-    fi
-    patches=()
-    for patch in $PATCHES; do patches+=("$ROOT/$patch"); done
-    git -C "$build" apply --check "${patches[@]}"
-    git -C "$build" apply "${patches[@]}"
+    # Apply in order: later patches may depend on earlier changes.
+    for patch in $PATCHES; do
+        git -C "$build" apply --check "$ROOT/$patch"
+        git -C "$build" apply "$ROOT/$patch"
+    done
     if [ "${OFFLINE[0]:-}" = --offline ]; then
         rustup target list --installed --toolchain 1.98.1 | grep -qx x86_64-pc-windows-gnu ||
             fail 'Installa prima il target x86_64-pc-windows-gnu per Rust 1.98.1.'
@@ -110,4 +105,8 @@ fi
 settings=$(mktemp "$STATE/settings.XXXXXXXX")
 printf '%s\n%s\n%s\n' "$GAME_DIR" "$BOTTLE" "$FAST_SERVER" > "$settings"
 /bin/mv -f "$settings" "$STATE/settings"
-printf 'Graphics V5 pronto. Apri Play.command oppure esegui ./Play.command --check.\n'
+if [ "$MACOS_PERF" -eq 1 ]; then
+    printf 'Graphics V5 macOS perf pronto. Esegui bash Play.command --macos-perf --check.\n'
+else
+    printf 'Graphics V5 pronto. Apri Play.command oppure esegui ./Play.command --check.\n'
+fi
