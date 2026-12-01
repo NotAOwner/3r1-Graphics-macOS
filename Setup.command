@@ -60,8 +60,9 @@ else
         /usr/bin/file -b "$DXC_DIR/$dll" | /usr/bin/grep -Eq 'PE32\+.*x86-64' ||
             fail "$dll deve essere la versione Windows x64."
     done
-    command -v rustup >/dev/null || fail 'Installa Rust con rustup e aggiungilo al PATH.'
-    export PATH="/opt/homebrew/bin:$PATH"
+    # Finder and non-interactive shells may omit Cargo and Homebrew's keg-only rustup.
+    export PATH="$PATH:$HOME/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/opt/rustup/bin"
+    command -v rustup >/dev/null || fail 'Rustup non trovato. Installa rustup (brew install rustup) o aggiungilo al PATH.'
     command -v x86_64-w64-mingw32-gcc >/dev/null || fail 'Installa mingw-w64 con Homebrew.'
     export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(command -v x86_64-w64-mingw32-gcc)
     if [ "${OFFLINE[0]:-}" = --offline ]; then
