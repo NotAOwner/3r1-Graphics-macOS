@@ -8,7 +8,7 @@
 
 3r1 Graphics macOS (già Leonida-macOS) è un progetto indipendente di ricerca sulla compatibilità e sulle prestazioni di una copia Xbox Series autorizzata e compatibile di GTA VI, tramite VIctory, CrossOver e D3DMetal. Non è un porting nativo né una versione ufficiale del gioco. Non distribuisce dati di gioco, eseguibili proprietari o chiavi.
 
-## Stato attuale — 29 novembre 2026
+## Checkpoint gameplay — 29 novembre 2026
 
 La prova locale su MacBook Pro M1 Max, 32 GB, è arrivata alla scena della barca; l'operatore ha riportato acqua e riflessi nuovamente visibili.
 
@@ -23,6 +23,12 @@ La prova locale su MacBook Pro M1 Max, 32 GB, è arrivata alla scena della barca
 | Budget texture alternativo 55% | 6,7 FPS mediani in 6 min 28 s |
 
 I campioni escludono menu e caricamento mediante una soglia di draw call; non provano input continuo o stabilità per tutta la sessione. È stato osservato anche un calo temporaneo a 1,7 FPS. Riproduzione indipendente, correttezza grafica completa e stabilità prolungata restano da verificare. [Misure e patch](docs/graphics-v5-checkpoint.md).
+
+## Manutenzione del launcher — 1 dicembre 2026
+
+Il branch `main` include la [PR #29](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/29), che corregge il percorso del runtime passato a `--cx-app` di CrossOver usando l'unità Wine `Z:`. Include anche un test di regressione con Wine simulato, senza file di gioco. È una correzione di compatibilità del launcher, non un nuovo benchmark di gameplay.
+
+Per aggiornare un checkout esistente e privo di modifiche locali, usa `git pull --ff-only`. Le nuove proposte sperimentali sulla GPU e sulle prestazioni restano in revisione e non fanno parte della baseline Graphics V5 documentata.
 
 ## Requisiti e avvio rapido
 
@@ -54,17 +60,21 @@ Il setup compila il runtime e salva i percorsi. Per le sessioni successive usa P
 | Ottimizzazioni | ZeroCopy, raggruppamento copie, recupero mesh shader e texture acqua XOR |
 | FastWine | Opzionale, patch RBTree per CrossOver 26.3 |
 
-Il profilo usa l'upscaler VIctory; MetalFX interno è disattivato. Il setup verifica gli hash locali all'avvio. [Patch e verifica tecnica](docs/graphics-v5-checkpoint.md).
+Il profilo usa l'upscaler VIctory; MetalFX interno è disattivato. Il setup registra gli hash locali, che il launcher verifica all'avvio. [Patch e verifica tecnica](docs/graphics-v5-checkpoint.md).
 
 ## Roadmap
 
 - Rendere ripetibile l'ingresso in storia, con rendering corretto e comandi reattivi.
-- Raggiungere 60 minuti consecutivi di storia a almeno 8 FPS mediani reali, senza crash o perdita di controllo.
+- Raggiungere 60 minuti consecutivi di storia ad almeno 8 FPS mediani reali, senza crash o perdita di controllo.
 - Confrontare budget texture, memoria, swap, frame time e FastWine.
 - Validare separatamente 10, 15, 20 e 30 FPS; 60 FPS resta un obiettivo aspirazionale.
 - Riprodurre su un secondo Mac Apple Silicon e verificare audio, salvataggi e transizioni.
 
 [Roadmap completa](ROADMAP.md) · [Progressi e prove storiche](PROGRESS.md)
+
+## Ricerca correlata: Native Metal
+
+[3r1 Native Metal](https://github.com/fabriziodee/3r1-Native-Metal) è un progetto distinto di ricerca Metal ARM64. Graphics V5 rimane il percorso di riferimento VIctory / CrossOver / D3DMetal. I checkpoint e le prestazioni di Native Metal non sono funzionalità rilasciate in Graphics V5.
 
 ## Documentazione e storico
 
