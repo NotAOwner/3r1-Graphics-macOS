@@ -3,6 +3,7 @@
 
 import hashlib
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -16,10 +17,32 @@ WIDE_PATCH = REPO_ROOT / "docs" / "graphics-v5-rosetta-wide-stores.patch"
 PERF_PATCH = REPO_ROOT / "docs" / "graphics-v5-macos-perf.patch"
 
 
+def _find_bash() -> str | None:
+    """Resolve Git for Windows' bash on Windows (not WSL's System32 stub), PATH's elsewhere."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    git = shutil.which("git")
+    if git:
+        folder = os.path.dirname(os.path.realpath(git))
+        for _ in range(3):
+            folder = os.path.dirname(folder)
+            for candidate in (
+                os.path.join(folder, "bin", "bash.exe"),
+                os.path.join(folder, "usr", "bin", "bash.exe"),
+            ):
+                if os.path.isfile(candidate):
+                    return candidate
+    return None
+
+
 class TestMacosPerfPatches(unittest.TestCase):
     def test_bash_syntax(self) -> None:
+        bash = _find_bash()
+        if not bash:
+            self.skipTest("bash not available")
         for script in (SETUP_COMMAND, PLAY_COMMAND):
-            res = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, check=False)
+            rel = script.relative_to(REPO_ROOT).as_posix()
+            res = subprocess.run([bash, "-n", rel], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
             self.assertEqual(res.returncode, 0, f"{script}: {res.stderr}")
 
     def test_patch_files_are_present_and_well_formed(self) -> None:
