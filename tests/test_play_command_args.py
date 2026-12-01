@@ -23,6 +23,31 @@ class TestPlayCommandArgs(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, res.stderr)
 
+    def test_all_merged_shell_entrypoints_parse(self) -> None:
+        for rel in ("Setup.command", "Play.command", "scripts/graphics-v5-common.sh",
+                    "scripts/setup-gptk-overlay.sh", "scripts/graphics-v5-repro-check.sh"):
+            with self.subTest(path=rel):
+                result = subprocess.run(["bash", "-n", str(REPO_ROOT / rel)],
+                                        capture_output=True, text=True, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_runtime_profiles_are_isolated_and_patch_order_is_preserved(self) -> None:
+        common = REPO_ROOT / "scripts/graphics-v5-common.sh"
+        env = dict(os.environ, GRAPHICS_V5_HOME="/tmp/Graphics V5")
+        for mode in ("0", "1"):
+            with self.subTest(mode=mode):
+                result = subprocess.run(
+                    ["bash", "-c", 'source "$1"; select_runtime_profile "$2"; printf "%s\\n" "$STATE" "$BIN" "$PATCHES"', "_", str(common), mode],
+                    env=env, capture_output=True, text=True, check=True)
+                state, binary, patches = result.stdout.splitlines()
+                expected = "/tmp/Graphics V5" + ("-macos-perf" if mode == "1" else "")
+                self.assertEqual(state, expected)
+                self.assertEqual(binary, expected + "/bin")
+                expected_patches = ["docs/graphics-v5-v4-base.patch", "docs/graphics-v5-xor-water-recovery.patch"]
+                if mode == "1":
+                    expected_patches += ["docs/graphics-v5-rosetta-wide-stores.patch", "docs/graphics-v5-macos-perf.patch"]
+                self.assertEqual(patches.split(), expected_patches)
+
     def test_cx_app_uses_quoted_z_drive_path(self) -> None:
         text = PLAY_COMMAND.read_text(encoding="utf-8")
         self.assertIn('"Z:$BIN/victory.exe"', text)
