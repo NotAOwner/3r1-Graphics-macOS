@@ -55,7 +55,11 @@ fi
 # Detect the selected backend, not the bundled backend when an overlay is active.
 D3DM_ROOT=${GPTK_OVERLAY_CX_ROOT:-$CX_ROOT}
 D3DM_PLIST="$D3DM_ROOT/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist"
-D3DM_VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$D3DM_PLIST" 2>/dev/null || printf '')
+# PlistBuddy prints "File Doesn't Exist, Will Create: <path>" on stdout for a missing file: read only an existing
+# plist and keep only a value that looks like a version, so a missing one is "unknown" rather than that message.
+D3DM_VER=
+[ ! -f "$D3DM_PLIST" ] || D3DM_VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$D3DM_PLIST" 2>/dev/null || printf '')
+case "$D3DM_VER" in [0-9]*) ;; *) D3DM_VER= ;; esac
 D3DM_IS_3=0
 case "$D3DM_VER" in 3|3.*) D3DM_IS_3=1 ;; esac
 BACKEND_LABEL=${D3DM_VER:-unknown}
@@ -97,6 +101,25 @@ if [ "$MACOS_PERF" -eq 1 ]; then
     export VICTORY_THIN=1 VICTORY_THIN_MAC=1 VICTORY_THIN_THREADS=10
     export VICTORY_LATE_WAIT_LISTS=1024 VICTORY_HEAP_SYNC_EARLY=0 VICTORY_EARLY_TEXTURES_MS=2
 fi
+
+# The detected backend and the flags selected for it, in the session log. Version 3 selects the compatibility
+# profile; any other version, including an unknown one, keeps the default profile. Whether the D3DM_MTL4 setting
+# appears in this D3DMetal at all is a string check on its binary, not proof that Metal 4 is active.
+if [ -n "$GPTK_OVERLAY_CX_ROOT" ]; then D3DM_SOURCE=overlay; else D3DM_SOURCE=bundled; fi
+D3DM_BIN="$D3DM_ROOT/lib64/apple_gptk/external/D3DMetal.framework/D3DMetal"
+if [ ! -f "$D3DM_BIN" ]; then
+    D3DM_MTL4_SEEN=unknown
+elif LC_ALL=C grep -q -a 'D3DM_MTL4' "$D3DM_BIN"; then
+    D3DM_MTL4_SEEN=yes
+else
+    D3DM_MTL4_SEEN=no
+fi
+{
+    printf 'launch: D3DMetal %s, source %s, compatibility profile %s\n' "${D3DM_VER:-unknown}" "$D3DM_SOURCE" \
+        "$([ "$D3DM_IS_3" -eq 1 ] && echo on || echo off)"
+    printf 'launch: D3DM_MTL4=%s VICTORY_MAC_PRIMITIVE_VARYINGS=%s VICTORY_PER_VERTEX_CENTER=%s (D3DM_MTL4 setting in this D3DMetal: %s)\n' \
+        "$D3DM_MTL4" "$VICTORY_MAC_PRIMITIVE_VARYINGS" "${VICTORY_PER_VERTEX_CENTER:-unset}" "$D3DM_MTL4_SEEN"
+} >> "$log"
 
 if [ -n "$FAST_SERVER" ]; then
     # Start the patched server before the bottle loads a Windows process.
