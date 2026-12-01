@@ -38,7 +38,12 @@ class TestMacosPerfPatches(unittest.TestCase):
         self.assertIn("+++ b/crates/victory-gpu/src/read_mostly.rs", perf_text)
         self.assertIn("+++ b/crates/victory-gpu/src/list_copies.rs", perf_text)
         self.assertIn("+++ b/crates/victory-gpu/src/descriptor/host.rs", perf_text)
-        # Must not revert base patch's ordinary mesh recovery or touch benchmark-only gameinput
+        self.assertIn("+++ b/crates/victory-gpu/src/safecopy.rs", perf_text)
+        self.assertIn("+++ b/crates/victory-gpu/src/frame.rs", perf_text)
+        self.assertIn("+++ b/crates/victory-gpu/src/machalias.rs", perf_text)
+        self.assertIn("+++ b/crates/victory-gpu/src/ambient.rs", perf_text)
+        # Must not invalidate shader caches, revert base patch's ordinary mesh recovery, or touch benchmark-only gameinput
+        self.assertNotIn("+++ b/crates/victory-shader/", perf_text)
         self.assertNotIn("3r1 GRAPHICS V1: ordinary mesh recovered", perf_text)
         self.assertNotIn("crates/victory-hle/src/modules/gameinput.rs", perf_text)
 
@@ -50,7 +55,7 @@ class TestMacosPerfPatches(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="macos perf test ") as tmp:
             root = Path(tmp)
             state = root / "GraphicsV5"
-            bin_dir = state / "bin"
+            perf_state = root / "GraphicsV5-macos-perf"
             bottles = root / "Bottles"
             bottle = "GraphicsV5"
             (bottles / bottle / "drive_c").mkdir(parents=True)
@@ -58,15 +63,17 @@ class TestMacosPerfPatches(unittest.TestCase):
             game_dir.mkdir(parents=True)
             (game_dir / "game_scarlett_master.exe").write_bytes(b"stub")
 
-            bin_dir.mkdir(parents=True)
-            checksums = []
-            for name in ("victory.exe", "dxcompiler.dll", "dxil.dll"):
-                payload = f"stub-{name}\n".encode()
-                (bin_dir / name).write_bytes(payload)
-                digest = hashlib.sha256(payload).hexdigest()
-                checksums.append(f"{digest}  {name}\n")
-            (bin_dir / "runtime.sha256").write_text("".join(checksums), encoding="utf-8")
-            (state / "settings").write_text(f"{game_dir}\n{bottle}\n\n", encoding="utf-8")
+            for profile_state in (state, perf_state):
+                bin_dir = profile_state / "bin"
+                bin_dir.mkdir(parents=True)
+                checksums = []
+                for name in ("victory.exe", "dxcompiler.dll", "dxil.dll"):
+                    payload = f"stub-{name}\n".encode()
+                    (bin_dir / name).write_bytes(payload)
+                    digest = hashlib.sha256(payload).hexdigest()
+                    checksums.append(f"{digest}  {name}\n")
+                (bin_dir / "runtime.sha256").write_text("".join(checksums), encoding="utf-8")
+                (profile_state / "settings").write_text(f"{game_dir}\n{bottle}\n\n", encoding="utf-8")
 
             cx_app = root / "CrossOver.app"
             wine = cx_app / "Contents" / "SharedSupport" / "CrossOver" / "bin" / "wine"
@@ -84,16 +91,28 @@ class TestMacosPerfPatches(unittest.TestCase):
             env["GRAPHICS_V5_HOME"] = str(state)
             env["GRAPHICS_V5_BOTTLES"] = str(bottles)
             env["GRAPHICS_V5_CROSSOVER_APP"] = str(cx_app)
+            env.pop("VICTORY_FPS_LIMIT", None)
 
-            # Default profile: unchanged
-            res = subprocess.run(["bash", str(PLAY_COMMAND)], env=env, capture_output=True, text=True, check=False)
+            # Default profile: unchanged (even if VICTORY_FPS_LIMIT is set in caller env)
+            default_call_env = env.copy()
+            default_call_env["VICTORY_FPS_LIMIT"] = "0"
+            res = subprocess.run(
+                ["bash", str(PLAY_COMMAND)],
+                env=default_call_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
             self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
             default_env = env_dump.read_text(encoding="utf-8")
             self.assertIn("VICTORY_INDIRECT_BATCH=1\n", default_env)
             self.assertNotIn("VICTORY_THIN=1\n", default_env)
             self.assertNotIn("VICTORY_WAIT_RESIDENT=0\n", default_env)
+            self.assertNotIn("VICTORY_ALIAS_HOLES=1\n", default_env)
+            self.assertNotIn("VICTORY_RELAY=1\n", default_env)
+            self.assertNotIn("VICTORY_FPS_LIMIT=", default_env)
 
-            # Opt-in --macos-perf profile
+            # Opt-in --macos-perf profile (isolated sibling state, title 30 FPS cap honored by default)
             res = subprocess.run(
                 ["bash", str(PLAY_COMMAND), "--macos-perf"],
                 env=env,
@@ -103,6 +122,7 @@ class TestMacosPerfPatches(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
             perf_env = env_dump.read_text(encoding="utf-8")
+            self.assertIn(f"VICTORY_CACHE_DIR=Z:{perf_state}/cache\n", perf_env)
             for expected in (
                 "VICTORY_WAIT_RESIDENT=0",
                 "VICTORY_TEXTURE_NO_WAIT=1",
@@ -116,8 +136,24 @@ class TestMacosPerfPatches(unittest.TestCase):
                 "VICTORY_LATE_WAIT_LISTS=1024",
                 "VICTORY_HEAP_SYNC_EARLY=0",
                 "VICTORY_EARLY_TEXTURES_MS=2",
+                "VICTORY_ALIAS_HOLES=1",
+                "VICTORY_RELAY=1",
             ):
                 self.assertIn(f"{expected}\n", perf_env)
+            self.assertNotIn("VICTORY_FPS_LIMIT=", perf_env)
+
+            # Opt-in --macos-perf profile with explicit VICTORY_FPS_LIMIT=0 override
+            uncap_env = env.copy()
+            uncap_env["VICTORY_FPS_LIMIT"] = "0"
+            res = subprocess.run(
+                ["bash", str(PLAY_COMMAND), "--macos-perf"],
+                env=uncap_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
+            self.assertIn("VICTORY_FPS_LIMIT=0\n", env_dump.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
