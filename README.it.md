@@ -1,12 +1,34 @@
 # 3r1 Graphics macOS
 
-**Ricerca sperimentale di compatibilità e prestazioni su Apple Silicon — Graphics V5, VIctory-first, D3DMetal-first.**
+**Ricerca sperimentale di compatibilità e prestazioni su Apple Silicon — Graphics V5 + Waves 7–9, VIctory-first, D3DMetal-first.**
 
 [English](README.md) · [Tutorial italiano](docs/graphics-v5-tutorial.it.md) · [English tutorial](docs/graphics-v5-tutorial.md) · [Roadmap](ROADMAP.md) · [Progressi](PROGRESS.md) · [CI](https://github.com/fabriziodee/3r1-Graphics-macOS/actions)
 
 ## Panoramica
 
 3r1 Graphics macOS (già Leonida-macOS) è un progetto indipendente di ricerca sulla compatibilità e sulle prestazioni di una copia Xbox Series autorizzata e compatibile di GTA VI, tramite VIctory, CrossOver e D3DMetal. Non è un porting nativo né una versione ufficiale del gioco. Non distribuisce dati di gioco, eseguibili proprietari o chiavi.
+
+## Ultimi progressi — Waves 7–9 (1 dicembre 2026)
+
+Il profilo sperimentale facoltativo `--macos-perf` integra le [Waves 7–8 (#36)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/36) e [Wave 9 (#38)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/38). Il profilo standard Graphics V5 rimane separato.
+
+| Ottimizzazione | Risultato riportato |
+| --- | --- |
+| Wave 6 | 22,8 FPS mediani; 23,9 sostenuti nella scena |
+| Waves 7–8 | 30,25 FPS mediani in 240 s; 31,8 sostenuti nella scena |
+| Wave 9 | 32,95–34,1 FPS sostenuti nella scena; picco 39,2 a scala 0,4 |
+| Copie AliasCopy | 78 → 0 per frame |
+| Tempo GPU mediano | 30,25 → 28,30 ms |
+| Cache Metal PSO | 604 → 468 MB |
+
+Benchmark riportati da Yomariano su M5 Pro, 64 GB, CrossOver 26.3 e D3DMetal 4.0b3; output 1920×1080, scala interna 0,5 (960×540), salvo il picco a 0,4 (768×432). Non sono risultati locali M1 Max né prova di gameplay completo. Wave 9 modifica anche il traduttore shader con fingerprint dedicati: non presumere la compatibilità della vecchia cache. La CI e i test sintetici non sostituiscono le verifiche GPU.
+
+### Contributori principali
+
+- [Yomariano](https://github.com/yomariano): overlay GPTK/D3DMetal (#33), ottimizzazioni Rosetta/CPU/UMA (#34), cache descriptor e sincronizzazione GPU (#36), alias zero-copy, mesh shader dinamici, sincronizzazione heap, upload texture e profiler GPU opzionale (#38). [Report Wave 9](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22#issuecomment-7322492458).
+- [Pumpinator](https://github.com/Pumpinator): correzione launcher CrossOver (#29), manifest e riproducibilità (#32), benchmark M6 32 GB, diagnosi MSync, pressione memoria, fence e riavvii GPU. Ha riportato una sessione di circa 30 minuti senza freeze con MSync disattivato e recupero acqua/fisica della barca tramite texture readback su un runtime esterno. [Test MSync](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22#issuecomment-7301175406) · [Test acqua](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22#issuecomment-7312435448). Il suo benchmark Metal diretto riguarda un fork esterno, non una funzionalità integrata qui.
+
+[Guida ai profili sperimentali](docs/graphics-v5-experimental.md) · [Discussione prestazioni #22](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22)
 
 ## Checkpoint gameplay — 29 novembre 2026
 
@@ -28,7 +50,7 @@ I campioni escludono menu e caricamento mediante una soglia di draw call; non pr
 
 Il branch `main` include la [PR #29](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/29), che corregge il percorso del runtime passato a `--cx-app` di CrossOver usando l'unità Wine `Z:`. Include anche un test di regressione con Wine simulato, senza file di gioco. È una correzione di compatibilità del launcher, non un nuovo benchmark di gameplay.
 
-Per aggiornare un checkout esistente e privo di modifiche locali, usa `git pull --ff-only`. Integrate: [compatibilità D3DMetal 3 (#30)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/30), [manifest build (#32)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/32), [overlay GPTK (#33)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/33), [patch facoltative Rosetta/CPU/UMA (#34)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/34), [checkpoint del runtime (#26)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/26) e [storage ibrido facoltativo (#24)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/24). Le correzioni post-merge unificano la selezione del backend e isolano la build sperimentale. Non sono ancora disponibili nuovi benchmark di gameplay. [Guida ai profili sperimentali](docs/graphics-v5-experimental.md).
+Per aggiornare un checkout esistente e privo di modifiche locali, usa `git pull --ff-only`. Integrate: [compatibilità D3DMetal 3 (#30)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/30), [manifest build (#32)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/32), [overlay GPTK (#33)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/33), [patch facoltative Rosetta/CPU/UMA (#34)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/34), [checkpoint del runtime (#26)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/26) e [storage ibrido facoltativo (#24)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/24). Le correzioni post-merge unificano la selezione del backend e isolano la build sperimentale. I benchmark successivi dei contributori sono riportati nella sezione iniziale; non costituiscono una nuova validazione locale. [Guida ai profili sperimentali](docs/graphics-v5-experimental.md).
 
 ## Requisiti e avvio rapido
 
