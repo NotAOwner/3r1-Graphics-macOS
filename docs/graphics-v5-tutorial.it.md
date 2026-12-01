@@ -25,7 +25,7 @@ cd 3r1-Graphics-macOS
 bash Setup.command
 ```
 
-Quando richiesto, incolla i due percorsi assoluti, su una riga e senza virgolette. Per passare i percorsi direttamente o usare un nome bottle diverso, usa:
+Quando richiesto, incolla i due percorsi assoluti, uno per riga e senza virgolette. Per passare i percorsi direttamente o usare un nome bottle diverso, usa:
 
 ```bash
 bash Setup.command \
@@ -60,7 +60,9 @@ Per provare il profilo al 55% con la stessa build:
 bash Play.command --texture-budget 55
 ```
 
-Per usare il wineserver FastWine compilato per CrossOver 26.3 sullo stesso Mac, esci dagli altri programmi nella bottle. Salva il percorso nel setup per averlo anche quando avvii dal Finder.
+## 4. FastWine 26.3 (facoltativo)
+
+Inizia con CrossOver standard. Per usare il wineserver FastWine compilato per CrossOver 26.3 sullo stesso Mac, esci dagli altri programmi nella bottle. Salva il percorso nel setup per averlo anche quando avvii dal Finder.
 
 ```bash
 bash Setup.command --game-dir "/percorso/alla/cartella/del gioco" \
@@ -129,5 +131,6 @@ Per l'uso avanzato, `bash Setup.command --help` mostra anche `--source-repo` e `
 | Verifica integrità fallita | Ripristina i file originali o usa un'installazione isolata. Non saltare il controllo hash. |
 | Caricamento lento o rendering incompleto | Registra fase, stato cache e log; la compatibilità grafica è sperimentale. |
 | Blocco sessione dopo arresto forzato | Verifica che non esistano sessioni attive e usa `rmdir` solo sulla cartella lock vuota. |
+| `could not find …victory.exe in …drive_c` all'avvio, uscita 2 | In CrossOver 26.3 `--cx-app` cerca un percorso senza lettera di unità dentro `drive_c` della bottle. Usa un launcher che passa il runtime come `Z:/…/victory.exe`; il percorso del gioco usa già `Z:`. |
 
 Nelle segnalazioni specifica anche revisione esatta, stato cache, FPS reali di presentazione, frame time e blocchi; separa menu e caricamento dal rendering del mondo. Condividi esclusivamente misure anonimizzate e fixture sintetiche originali.
