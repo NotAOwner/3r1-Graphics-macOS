@@ -28,7 +28,7 @@ I campioni escludono menu e caricamento mediante una soglia di draw call; non pr
 
 Il branch `main` include la [PR #29](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/29), che corregge il percorso del runtime passato a `--cx-app` di CrossOver usando l'unità Wine `Z:`. Include anche un test di regressione con Wine simulato, senza file di gioco. È una correzione di compatibilità del launcher, non un nuovo benchmark di gameplay.
 
-Per aggiornare un checkout esistente e privo di modifiche locali, usa `git pull --ff-only`. Le nuove proposte sperimentali sulla GPU e sulle prestazioni restano in revisione e non fanno parte della baseline Graphics V5 documentata.
+Per aggiornare un checkout esistente e privo di modifiche locali, usa `git pull --ff-only`. Integrate: [compatibilità D3DMetal 3 (#30)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/30), [manifest build (#32)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/32), [overlay GPTK (#33)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/33), [patch facoltative Rosetta/CPU/UMA (#34)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/34), [checkpoint del runtime (#26)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/26) e [storage ibrido facoltativo (#24)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/24). Le correzioni post-merge unificano la selezione del backend e isolano la build sperimentale. Non sono ancora disponibili nuovi benchmark di gameplay. [Guida ai profili sperimentali](docs/graphics-v5-experimental.md).
 
 ## Requisiti e avvio rapido
 
