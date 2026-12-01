@@ -23,6 +23,7 @@ while [ "$#" -gt 0 ]; do
         *) fail "Opzione sconosciuta: $1. Usa --help." ;;
     esac
 done
+select_runtime_profile "$MACOS_PERF"
 case "$BUDGET" in 70|55) ;; *) fail 'Il budget texture deve essere 70 o 55.' ;; esac
 [ -f "$STATE/settings" ] || fail 'Prima esegui Setup.command.'
 {
@@ -51,20 +52,16 @@ elif [ "${GRAPHICS_V5_USE_STOCK_D3DM:-0}" != "1" ]; then
         GPTK_OVERLAY_CX_ROOT=$DEFAULT_GPTK_OVERLAY
     fi
 fi
-if [ -n "$GPTK_OVERLAY_CX_ROOT" ]; then
-    D3DM_PLIST="$GPTK_OVERLAY_CX_ROOT/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist"
-    D3DM_VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$D3DM_PLIST" 2>/dev/null || printf 'overlay')
-    printf 'Graphics V5 | bottle %s | D3DMetal %s (overlay) | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$D3DM_VER" "$BUDGET"
-D3DM_PLIST="$CX_ROOT/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist"
+# Detect the selected backend, not the bundled backend when an overlay is active.
+D3DM_ROOT=${GPTK_OVERLAY_CX_ROOT:-$CX_ROOT}
+D3DM_PLIST="$D3DM_ROOT/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist"
 D3DM_VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$D3DM_PLIST" 2>/dev/null || printf '')
 D3DM_IS_3=0
 case "$D3DM_VER" in 3|3.*) D3DM_IS_3=1 ;; esac
-
-if [ "$D3DM_IS_3" -eq 1 ]; then
-    printf 'Graphics V5 | bottle %s | D3DMetal %s (compat mode) | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$D3DM_VER" "$BUDGET"
-else
-    printf 'Graphics V5 | bottle %s | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$BUDGET"
-fi
+BACKEND_LABEL=${D3DM_VER:-unknown}
+if [ -n "$GPTK_OVERLAY_CX_ROOT" ]; then BACKEND_LABEL="$BACKEND_LABEL (overlay)"; fi
+if [ "$D3DM_IS_3" -eq 1 ]; then BACKEND_LABEL="$BACKEND_LABEL (compat mode)"; fi
+printf 'Graphics V5 | bottle %s | D3DMetal %s | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$BACKEND_LABEL" "$BUDGET"
 [ "$CHECK" -eq 0 ] || exit 0
 
 umask 077
