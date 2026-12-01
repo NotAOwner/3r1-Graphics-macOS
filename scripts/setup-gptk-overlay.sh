@@ -50,7 +50,16 @@ fi
     fail "D3DMetal.framework assente in $GPTK_LIB/external."
 [ -d "$CX_ROOT/lib64" ] || fail "CrossOver CX_ROOT non trovato in $CX_ROOT."
 
-mkdir -p "$OUTPUT/lib64"
+# Refuse existing destinations (including symlinks) rather than modifying them.
+[ ! -e "$OUTPUT" ] && [ ! -L "$OUTPUT" ] || fail "Destinazione già esistente: $OUTPUT. Scegli un nuovo percorso."
+parent=$(dirname "$OUTPUT")
+[ -d "$parent" ] || fail "Crea prima la cartella padre: $parent."
+parent=$(cd "$parent" && pwd -P)
+cx_app_real=$(cd "$CX_APP" && pwd -P)
+case "$parent/" in "$cx_app_real/"*) fail "La destinazione non può trovarsi dentro CrossOver.app." ;; esac
+OUTPUT="$parent/$(basename "$OUTPUT")"
+mkdir "$OUTPUT" || fail "Impossibile creare una nuova destinazione: $OUTPUT."
+mkdir "$OUTPUT/lib64"
 # Symlink top-level entries from CX_ROOT except lib64
 for entry in "$CX_ROOT"/*; do
     base=$(basename "$entry")
