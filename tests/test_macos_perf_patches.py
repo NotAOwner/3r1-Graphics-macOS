@@ -42,10 +42,18 @@ class TestMacosPerfPatches(unittest.TestCase):
         self.assertIn("+++ b/crates/victory-gpu/src/frame.rs", perf_text)
         self.assertIn("+++ b/crates/victory-gpu/src/machalias.rs", perf_text)
         self.assertIn("+++ b/crates/victory-gpu/src/ambient.rs", perf_text)
-        # Must not invalidate shader caches, revert base patch's ordinary mesh recovery, or touch benchmark-only gameinput
-        self.assertNotIn("+++ b/crates/victory-shader/", perf_text)
+        self.assertIn("+++ b/crates/victory-gpu/src/gpu_profile.rs", perf_text)
+        self.assertIn("+++ b/crates/victory-shader/src/emit/lower.rs", perf_text)
+        self.assertIn("+++ b/crates/victory-shader/src/emit/intersect.rs", perf_text)
+        self.assertIn("+++ b/crates/victory-shader/src/emit/bitcode/opt.rs", perf_text)
+        self.assertIn("+++ b/crates/victory-shader/src/emit/mesh_varyings.rs", perf_text)
+        # Must not touch shader_cache.rs, revert base patch's ordinary mesh recovery,
+        # include benchmark-only gameinput, or include removed dead-RT skip hacks.
+        self.assertNotIn("+++ b/crates/victory-gpu/src/shader_cache.rs", perf_text)
         self.assertNotIn("3r1 GRAPHICS V1: ordinary mesh recovered", perf_text)
         self.assertNotIn("crates/victory-hle/src/modules/gameinput.rs", perf_text)
+        self.assertNotIn("VICTORY_SKIP_DEAD_RT", perf_text)
+        self.assertNotIn("VICTORY_SKIP_HASHES", perf_text)
 
     @unittest.skipUnless(
         Path("/usr/bin/caffeinate").is_file() and Path("/usr/bin/shasum").is_file(),
@@ -110,6 +118,7 @@ class TestMacosPerfPatches(unittest.TestCase):
             self.assertNotIn("VICTORY_WAIT_RESIDENT=0\n", default_env)
             self.assertNotIn("VICTORY_ALIAS_HOLES=1\n", default_env)
             self.assertNotIn("VICTORY_RELAY=1\n", default_env)
+            self.assertNotIn("VICTORY_RDNA_FLOAT=", default_env)
             self.assertNotIn("VICTORY_FPS_LIMIT=", default_env)
 
             # Opt-in --macos-perf profile (isolated sibling state, title 30 FPS cap honored by default)
@@ -135,9 +144,10 @@ class TestMacosPerfPatches(unittest.TestCase):
                 "VICTORY_THIN_THREADS=10",
                 "VICTORY_LATE_WAIT_LISTS=1024",
                 "VICTORY_HEAP_SYNC_EARLY=0",
-                "VICTORY_EARLY_TEXTURES_MS=2",
+                "VICTORY_EARLY_TEXTURES_MS=6",
                 "VICTORY_ALIAS_HOLES=1",
                 "VICTORY_RELAY=1",
+                "VICTORY_RDNA_FLOAT=15",
             ):
                 self.assertIn(f"{expected}\n", perf_env)
             self.assertNotIn("VICTORY_FPS_LIMIT=", perf_env)
