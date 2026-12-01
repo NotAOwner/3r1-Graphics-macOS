@@ -1,0 +1,71 @@
+#!/bin/bash
+set -euo pipefail
+
+# Build a non-invasive symlink CX_ROOT overlay that swaps CrossOver's bundled
+# lib64/apple_gptk with a user-supplied Apple Game Porting Toolkit directory
+# without modifying CrossOver.app (preserving its macOS code signature).
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+source "$ROOT/scripts/graphics-v5-common.sh"
+
+usage() {
+    cat <<'USAGE'
+Usage: bash scripts/setup-gptk-overlay.sh --gptk-lib "/path/to/gptk/redist/lib" [--output "/path/to/cxroot-gptk4"]
+
+Creates a symlink CX_ROOT overlay pointing lib64/apple_gptk to the supplied
+Apple Game Porting Toolkit library directory (containing external/D3DMetal.framework
+and external/libd3dshared.dylib) while leaving CrossOver.app unmodified.
+USAGE
+}
+
+GPTK_LIB=
+OUTPUT="$(dirname "$STATE")/cxroot-gptk4"
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --gptk-lib)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || fail "Valore mancante per $1."
+            GPTK_LIB=$2; shift 2 ;;
+        --output)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || fail "Valore mancante per $1."
+            OUTPUT=$2; shift 2 ;;
+        --help|-h) usage; exit 0 ;;
+        *) fail "Opzione sconosciuta: $1. Usa --help." ;;
+    esac
+done
+
+[ -n "$GPTK_LIB" ] || fail 'Indica --gptk-lib "/percorso/gptk/redist/lib".'
+case "$GPTK_LIB:$OUTPUT" in
+    *$'\n'*|*$'\r'*) fail 'I percorsi devono stare su una sola riga.' ;;
+esac
+case "$GPTK_LIB" in /*) ;; *) fail '--gptk-lib deve essere un percorso assoluto.' ;; esac
+case "$OUTPUT" in /*) ;; *) fail '--output deve essere un percorso assoluto.' ;; esac
+
+# Accept either <dir>/external/... or <dir>/redist/lib/external/...
+if [ ! -f "$GPTK_LIB/external/libd3dshared.dylib" ] && [ -f "$GPTK_LIB/redist/lib/external/libd3dshared.dylib" ]; then
+    GPTK_LIB="$GPTK_LIB/redist/lib"
+fi
+[ -f "$GPTK_LIB/external/libd3dshared.dylib" ] ||
+    fail "libd3dshared.dylib assente in $GPTK_LIB/external."
+[ -f "$GPTK_LIB/external/D3DMetal.framework/Resources/Info.plist" ] ||
+    fail "D3DMetal.framework assente in $GPTK_LIB/external."
+[ -d "$CX_ROOT/lib64" ] || fail "CrossOver CX_ROOT non trovato in $CX_ROOT."
+
+mkdir -p "$OUTPUT/lib64"
+# Symlink top-level entries from CX_ROOT except lib64
+for entry in "$CX_ROOT"/*; do
+    base=$(basename "$entry")
+    [ "$base" = "lib64" ] && continue
+    ln -sfn "$entry" "$OUTPUT/$base"
+done
+# Symlink lib64 entries from CX_ROOT/lib64 except apple_gptk
+for entry in "$CX_ROOT/lib64"/*; do
+    base=$(basename "$entry")
+    [ "$base" = "apple_gptk" ] && continue
+    ln -sfn "$entry" "$OUTPUT/lib64/$base"
+done
+ln -sfn "$GPTK_LIB" "$OUTPUT/lib64/apple_gptk"
+
+D3DM_VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' \
+    "$OUTPUT/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist" 2>/dev/null || printf 'unknown')
+printf 'GPTK overlay ready: %s (D3DMetal %s)\n' "$OUTPUT" "$D3DM_VER"
+printf 'CrossOver.app left unmodified: %s\n' "$CX_APP"

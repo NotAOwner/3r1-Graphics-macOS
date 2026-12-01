@@ -116,6 +116,7 @@ If CrossOver is installed elsewhere, adjust the `share/wine` symlink. Supply the
 | Runtime integrity check fails | Restore the original files or create an isolated installation. Do not skip the hash check. |
 | Slow loading or incomplete rendering | Record the stage, cache state and logs; graphics compatibility is still experimental. |
 | Session lock after a forced stop | Confirm no session is running, then use `rmdir` on the empty lock directory only. |
+| `could not find …victory.exe in …drive_c` at launch, exit 2 | CrossOver 26.3's `--cx-app` looks up a path without a drive letter inside the bottle's `drive_c`. Use a launcher that passes the runtime as `Z:/…/victory.exe`; the game path already uses `Z:`. |
 
 - Default local state: `~/Library/Application Support/3r1/Graphics-V5`. Configuration, runtime, cache, data and logs remain there. Each launch writes a separate log and prints its exact path.
 - For a custom CrossOver installation, set `GRAPHICS_V5_CROSSOVER_APP` and `GRAPHICS_V5_BOTTLES` to absolute paths. Use the same values for setup and launch.
