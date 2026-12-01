@@ -3,6 +3,7 @@
 
 import hashlib
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -16,10 +17,32 @@ WIDE_PATCH = REPO_ROOT / "docs" / "graphics-v5-rosetta-wide-stores.patch"
 PERF_PATCH = REPO_ROOT / "docs" / "graphics-v5-macos-perf.patch"
 
 
+def _find_bash() -> str | None:
+    """Resolve Git for Windows' bash on Windows (not WSL's System32 stub), PATH's elsewhere."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    git = shutil.which("git")
+    if git:
+        folder = os.path.dirname(os.path.realpath(git))
+        for _ in range(3):
+            folder = os.path.dirname(folder)
+            for candidate in (
+                os.path.join(folder, "bin", "bash.exe"),
+                os.path.join(folder, "usr", "bin", "bash.exe"),
+            ):
+                if os.path.isfile(candidate):
+                    return candidate
+    return None
+
+
 class TestMacosPerfPatches(unittest.TestCase):
     def test_bash_syntax(self) -> None:
+        bash = _find_bash()
+        if not bash:
+            self.skipTest("bash not available")
         for script in (SETUP_COMMAND, PLAY_COMMAND):
-            res = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, check=False)
+            rel = script.relative_to(REPO_ROOT).as_posix()
+            res = subprocess.run([bash, "-n", rel], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
             self.assertEqual(res.returncode, 0, f"{script}: {res.stderr}")
 
     def test_patch_files_are_present_and_well_formed(self) -> None:
@@ -42,10 +65,18 @@ class TestMacosPerfPatches(unittest.TestCase):
         self.assertIn("+++ b/crates/victory-gpu/src/frame.rs", perf_text)
         self.assertIn("+++ b/crates/victory-gpu/src/machalias.rs", perf_text)
         self.assertIn("+++ b/crates/victory-gpu/src/ambient.rs", perf_text)
-        # Must not invalidate shader caches, revert base patch's ordinary mesh recovery, or touch benchmark-only gameinput
-        self.assertNotIn("+++ b/crates/victory-shader/", perf_text)
+        self.assertIn("+++ b/crates/victory-gpu/src/gpu_profile.rs", perf_text)
+        self.assertIn("+++ b/crates/victory-shader/src/emit/lower.rs", perf_text)
+        self.assertIn("+++ b/crates/victory-shader/src/emit/intersect.rs", perf_text)
+        self.assertIn("+++ b/crates/victory-shader/src/emit/bitcode/opt.rs", perf_text)
+        self.assertIn("+++ b/crates/victory-shader/src/emit/mesh_varyings.rs", perf_text)
+        # Must not touch shader_cache.rs, revert base patch's ordinary mesh recovery,
+        # include benchmark-only gameinput, or include removed dead-RT skip hacks.
+        self.assertNotIn("+++ b/crates/victory-gpu/src/shader_cache.rs", perf_text)
         self.assertNotIn("3r1 GRAPHICS V1: ordinary mesh recovered", perf_text)
         self.assertNotIn("crates/victory-hle/src/modules/gameinput.rs", perf_text)
+        self.assertNotIn("VICTORY_SKIP_DEAD_RT", perf_text)
+        self.assertNotIn("VICTORY_SKIP_HASHES", perf_text)
 
     @unittest.skipUnless(
         Path("/usr/bin/caffeinate").is_file() and Path("/usr/bin/shasum").is_file(),
@@ -110,6 +141,7 @@ class TestMacosPerfPatches(unittest.TestCase):
             self.assertNotIn("VICTORY_WAIT_RESIDENT=0\n", default_env)
             self.assertNotIn("VICTORY_ALIAS_HOLES=1\n", default_env)
             self.assertNotIn("VICTORY_RELAY=1\n", default_env)
+            self.assertNotIn("VICTORY_RDNA_FLOAT=", default_env)
             self.assertNotIn("VICTORY_FPS_LIMIT=", default_env)
 
             # Opt-in --macos-perf profile (isolated sibling state, title 30 FPS cap honored by default)
@@ -135,9 +167,10 @@ class TestMacosPerfPatches(unittest.TestCase):
                 "VICTORY_THIN_THREADS=10",
                 "VICTORY_LATE_WAIT_LISTS=1024",
                 "VICTORY_HEAP_SYNC_EARLY=0",
-                "VICTORY_EARLY_TEXTURES_MS=2",
+                "VICTORY_EARLY_TEXTURES_MS=6",
                 "VICTORY_ALIAS_HOLES=1",
                 "VICTORY_RELAY=1",
+                "VICTORY_RDNA_FLOAT=15",
             ):
                 self.assertIn(f"{expected}\n", perf_env)
             self.assertNotIn("VICTORY_FPS_LIMIT=", perf_env)

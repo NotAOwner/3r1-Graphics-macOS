@@ -3,6 +3,7 @@
 
 import hashlib
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -13,10 +14,32 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 PLAY_COMMAND = REPO_ROOT / "Play.command"
 
 
+def _find_bash() -> str | None:
+    """Resolve Git for Windows' bash on Windows (not WSL's System32 stub), PATH's elsewhere."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    git = shutil.which("git")
+    if git:
+        folder = os.path.dirname(os.path.realpath(git))
+        for _ in range(3):
+            folder = os.path.dirname(folder)
+            for candidate in (
+                os.path.join(folder, "bin", "bash.exe"),
+                os.path.join(folder, "usr", "bin", "bash.exe"),
+            ):
+                if os.path.isfile(candidate):
+                    return candidate
+    return None
+
+
 class TestPlayCommandArgs(unittest.TestCase):
     def test_bash_syntax(self) -> None:
+        bash = _find_bash()
+        if not bash:
+            self.skipTest("bash not available")
         res = subprocess.run(
-            ["bash", "-n", str(PLAY_COMMAND)],
+            [bash, "-n", "Play.command"],
+            cwd=REPO_ROOT,
             capture_output=True,
             text=True,
             check=False,
@@ -24,21 +47,32 @@ class TestPlayCommandArgs(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_all_merged_shell_entrypoints_parse(self) -> None:
+        bash = _find_bash()
+        if not bash:
+            self.skipTest("bash not available")
         for rel in ("Setup.command", "Play.command", "scripts/graphics-v5-common.sh",
                     "scripts/setup-gptk-overlay.sh", "scripts/graphics-v5-repro-check.sh"):
             with self.subTest(path=rel):
-                result = subprocess.run(["bash", "-n", str(REPO_ROOT / rel)],
+                result = subprocess.run([bash, "-n", rel], cwd=REPO_ROOT,
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_runtime_profiles_are_isolated_and_patch_order_is_preserved(self) -> None:
-        common = REPO_ROOT / "scripts/graphics-v5-common.sh"
-        env = dict(os.environ, GRAPHICS_V5_HOME="/tmp/Graphics V5")
+        bash = _find_bash()
+        if not bash:
+            self.skipTest("bash not available")
+        env = dict(
+            os.environ,
+            GRAPHICS_V5_HOME="/tmp/Graphics V5",
+            MSYS_NO_PATHCONV="1",
+            MSYS2_ENV_CONV_EXCL="GRAPHICS_V5_HOME",
+        )
         for mode in ("0", "1"):
             with self.subTest(mode=mode):
                 result = subprocess.run(
-                    ["bash", "-c", 'source "$1"; select_runtime_profile "$2"; printf "%s\\n" "$STATE" "$BIN" "$PATCHES"', "_", str(common), mode],
-                    env=env, capture_output=True, text=True, check=True)
+                    [bash, "-c", 'source "$1"; select_runtime_profile "$2"; printf "%s\\n" "$STATE" "$BIN" "$PATCHES"',
+                     "_", "scripts/graphics-v5-common.sh", mode],
+                    cwd=REPO_ROOT, env=env, capture_output=True, text=True, check=True)
                 state, binary, patches = result.stdout.splitlines()
                 expected = "/tmp/Graphics V5" + ("-macos-perf" if mode == "1" else "")
                 self.assertEqual(state, expected)
