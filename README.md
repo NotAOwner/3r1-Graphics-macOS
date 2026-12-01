@@ -8,7 +8,7 @@
 
 3r1 Graphics macOS (formerly Leonida-macOS) is an independent compatibility and performance research project for an authorized compatible Xbox Series copy of GTA VI through VIctory, CrossOver and D3DMetal on Apple Silicon. It is not a native macOS port or an official release. No proprietary game data, executables or keys are distributed.
 
-## Status — 29 November 2026
+## Gameplay checkpoint — 29 November 2026
 
 The local MacBook Pro M1 Max (32 GB) trial reached the boat scene. The operator reported visible water and reflections again.
 
@@ -23,6 +23,12 @@ The local MacBook Pro M1 Max (32 GB) trial reached the boat scene. The operator 
 | Alternate 55% texture budget | 6.7 median FPS over 6 min 28 s |
 
 Samples use a draw-call threshold to exclude menu and loading telemetry; they do not prove continuous input or session-wide stability. A temporary drop to 1.7 FPS was observed. Independent reproduction, complete visual correctness and sustained stability remain open. [Measurements and patches](docs/graphics-v5-checkpoint.md).
+
+## Launcher maintenance — 1 December 2026
+
+The current `main` branch includes [PR #29](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/29), which corrects the CrossOver `--cx-app` runtime path by using the Wine `Z:` drive. It also adds a game-free mocked-Wine regression test. This is a launcher compatibility fix, not a new gameplay benchmark.
+
+For an existing clean checkout, use `git pull --ff-only` to update the launcher and documentation. The newer experimental GPU and performance proposals remain under review; they are not part of the documented Graphics V5 baseline.
 
 ## Requirements and quick start
 
@@ -65,6 +71,10 @@ The profile uses VIctory upscaling; internal MetalFX is disabled. Setup records 
 - Reproduce on a second Apple Silicon Mac and validate audio, saves and transitions.
 
 [Full roadmap](ROADMAP.md) · [Progress and historical evidence](PROGRESS.md)
+
+## Related research: Native Metal
+
+[3r1 Native Metal](https://github.com/fabriziodee/3r1-Native-Metal) is a separate ARM64 Metal research project. Graphics V5 remains the VIctory / CrossOver / D3DMetal reference path. The Native Metal checkpoints and performance results are not Graphics V5 release features.
 
 ## Documentation and project history
 
