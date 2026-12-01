@@ -25,7 +25,7 @@ cd 3r1-Graphics-macOS
 bash Setup.command
 ```
 
-Quando richiesto, incolla i due percorsi assoluti, su una riga e senza virgolette. Per passare i percorsi direttamente o usare un nome bottle diverso, usa:
+Quando richiesto, incolla i due percorsi assoluti, uno per riga e senza virgolette. Per passare i percorsi direttamente o usare un nome bottle diverso, usa:
 
 ```bash
 bash Setup.command \
@@ -60,7 +60,9 @@ Per provare il profilo al 55% con la stessa build:
 bash Play.command --texture-budget 55
 ```
 
-Per usare il wineserver FastWine compilato per CrossOver 26.3 sullo stesso Mac, esci dagli altri programmi nella bottle. Salva il percorso nel setup per averlo anche quando avvii dal Finder.
+## 4. FastWine 26.3 (facoltativo)
+
+Inizia con CrossOver standard. Per usare il wineserver FastWine compilato per CrossOver 26.3 sullo stesso Mac, esci dagli altri programmi nella bottle. Salva il percorso nel setup per averlo anche quando avvii dal Finder.
 
 ```bash
 bash Setup.command --game-dir "/percorso/alla/cartella/del gioco" \
