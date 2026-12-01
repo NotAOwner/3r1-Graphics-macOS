@@ -41,11 +41,23 @@ read_runtime() {
 
 PATCHES="docs/graphics-v5-v4-base.patch docs/graphics-v5-xor-water-recovery.patch"
 
-# write_build_manifest OUT ROOT EXE RUSTFLAGS_USED: sanitized build metadata, no paths of the user or the game.
+# rustflags_record VALUE: what a manifest says about RUSTFLAGS. Never the value itself, which can hold private
+# paths or newlines: "(none)" or its SHA-256, so two builds can still be told apart.
+rustflags_record() {
+    if [ -z "$1" ]; then
+        printf '(none)'
+    else
+        printf 'set, value not recorded, sha256 %s' "$(printf '%s' "$1" | /usr/bin/env shasum -a 256 | cut -d' ' -f1)"
+    fi
+}
+
+# write_build_manifest OUT ROOT EXE FLAGS_RECORD: sanitized build metadata, no paths of the user or the game.
 # The pinned revision, the patches in the order they are applied with their SHA-256, the tool versions, the
-# build command and flags, and the SHA-256 of the unstripped executable it describes.
+# build command, a description of the flags (FLAGS_RECORD: never raw RUSTFLAGS; see rustflags_record) and the
+# SHA-256 of the unstripped executable it describes.
 write_build_manifest() {
     local out=$1 root=$2 exe=$3 flags=$4 patch
+    case "$flags" in *$'\n'*|*$'\r'*) fail 'The flags record must be one line.' ;; esac
     {
         printf 'format: graphics-v5-build-manifest 1\n'
         printf 'upstream: %s\n' "$UPSTREAM"

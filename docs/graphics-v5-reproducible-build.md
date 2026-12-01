@@ -33,7 +33,8 @@ After a fresh build, Setup writes `build-manifest.txt` next to `runtime.sha256` 
 - the upstream URL and pinned revision;
 - each patch with its SHA-256, in the order applied;
 - `rustc`, its host, `cargo`, the MinGW linker and binutils versions;
-- the build command, the release profile setting and `RUSTFLAGS`, if any were set;
+- the build command, the release profile setting and whether `RUSTFLAGS` was set. The value itself is never
+  recorded, because it can hold private paths: only `(none)` or its SHA-256;
 - the SHA-256 of the unstripped `victory.exe`.
 
 It names no user, game or build paths. It is **not** listed in `runtime.sha256`, so `Play.command`'s integrity
@@ -64,13 +65,38 @@ Options as for Setup: `--source-repo` takes a local VIctory checkout that contai
 `--offline` uses only Cargo's cache.
 
 The script sets its flags for its own builds only. It does not change Cargo's or Git's global configuration,
-`~/.cargo`, the installed runtime or `runtime.sha256`. It needs no game files. The work dir must be outside any
-VIctory source tree.
+`~/.cargo`, the installed runtime or `runtime.sha256`. It needs no game files. It also unsets
+`CARGO_ENCODED_RUSTFLAGS` and `CARGO_BUILD_RUSTFLAGS` for its builds, so inherited flags can't make them differ.
+The manifest describes the flags by role (`<CARGO_HOME>`, `<rustc sysroot>`), not by this account's paths.
+
+### The work dir
+
+The work dir is the only place the script writes to and deletes from, so it is checked before anything else:
+
+- the path must be written as its canonical form: absolute, no symbolic link anywhere in it, no `..`, `.`, `//`
+  or trailing `/`. On macOS `/tmp` is a link, so write `/private/tmp/...`;
+- it must be at least three levels deep and outside system directories;
+- it must not be, contain or sit inside your home directory itself, this repository, the Graphics V5 state
+  (`GRAPHICS_V5_HOME`), `CARGO_HOME` or `RUSTUP_HOME`. A directory below your home is fine. It must not be inside
+  any VIctory source tree (a `.victory-root` in any parent);
+- it must be owned by you and not writable by group or others. If missing, it is created with mode 700;
+- an existing directory must be empty, or carry this script's marker (`.graphics-v5-repro`, a regular file of
+  yours with the expected text). Anything else is refused and left untouched;
+- one run at a time: the script holds `<work-dir>/.lock` while it runs and removes it on exit. If a run was killed,
+  remove that empty directory by hand after checking no run is active;
+- `src` and `out` are deleted only if this script created them, which it records as `.owned-src` and
+  `.owned-out` beside the marker. A `src` or `out` it didn't create, or one replaced by a symbolic link, stops the
+  run and is left as it is.
+
+`--validate-only` runs these checks, takes and releases the lock and exits without building.
+`tests/test_repro_workdir.py` covers each case without a toolchain or game files.
 
 ## Checking across accounts
 
 1. In account A, run the check with a work dir both accounts can create at the **same absolute path**. For example,
-   a directory under `/Users/Shared` that each account creates for itself, or a fresh `/tmp/victory-repro`.
+   a directory under `/Users/Shared` that each account creates for itself, or a fresh
+   `/private/tmp/victory-repro/work`. Each account needs its own: the work dir must be owned by the account that
+   runs the check, so run them one after the other and remove A's before B starts.
 2. In account B, run it with the same `--work-dir` path. Use the same revision, patches, Rust 1.98.1 and the same
    MinGW/binutils versions: compare the `rustc:`, `linker:` and `binutils:` lines of the two manifests first.
 3. Compare the `stripped:` lines of the two `build-manifest.txt` files. To see where they differ, run

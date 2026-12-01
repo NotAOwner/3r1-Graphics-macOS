@@ -9,12 +9,16 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 source "$ROOT/scripts/graphics-v5-common.sh"
+source "$ROOT/scripts/graphics-v5-workdir.sh"
 
 usage() {
     cat <<'USAGE'
 Usage: bash scripts/graphics-v5-repro-check.sh --work-dir /absolute/dir [--runs 2] [--source-repo URL|DIR] [--offline]
---work-dir is created if missing and must be empty or a previous work dir of this script. For a check across user
-accounts, run it in each account with the same --work-dir path and compare the "stripped:" lines of the manifests.
+       bash scripts/graphics-v5-repro-check.sh --work-dir /absolute/dir --validate-only
+--work-dir must be written as its canonical path (no symbolic link in it), owned by you and not writable by others.
+It is created if missing; an existing one must be empty or a previous work dir of this script. --validate-only checks
+the work dir and its lock and exits without building. For a check across user accounts, run it in each account with
+the same --work-dir path and compare the "stripped:" lines of the manifests.
 USAGE
 }
 
@@ -22,6 +26,7 @@ WORK=
 RUNS=2
 SOURCE_REPO=$UPSTREAM
 OFFLINE=()
+VALIDATE_ONLY=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --work-dir|--runs|--source-repo)
@@ -33,22 +38,25 @@ while [ "$#" -gt 0 ]; do
             esac
             shift 2 ;;
         --offline) OFFLINE=(--offline); shift ;;
+        --validate-only) VALIDATE_ONLY=1; shift ;;
         --help|-h) usage; exit 0 ;;
         *) fail "Unknown option: $1. Use --help." ;;
     esac
 done
-case "$WORK" in /*) ;; *) usage >&2; fail '--work-dir must be an absolute path.' ;; esac
-case "$WORK" in *$'\n'*|*$'\r'*|*' '*) fail '--work-dir must be one line without spaces.' ;; esac
+[ -n "$WORK" ] || { usage >&2; fail '--work-dir is required.'; }
 case "$RUNS" in [2-9]) ;; *) fail '--runs must be 2 to 9.' ;; esac
-mkdir -p "$WORK"
-if [ -n "$(ls -A "$WORK")" ] && [ ! -f "$WORK/.graphics-v5-repro" ]; then
-    fail "$WORK is not empty and was not made by this script."
+prepare_work_dir "$WORK"
+lock_work_dir "$WORK"
+trap unlock_work_dir EXIT
+src="$WORK/src"
+out="$WORK/out"
+# Refuse before building anything if a directory the script would delete is not its own.
+check_owned_subdir "$WORK" src
+check_owned_subdir "$WORK" out
+if [ "$VALIDATE_ONLY" -eq 1 ]; then
+    printf 'Work dir OK: %s\n' "$WORK"
+    exit 0
 fi
-: > "$WORK/.graphics-v5-repro"
-# The runtime refuses game-derived output below a directory holding this marker; keep the work dir outside any tree.
-for dir in "$WORK" "$(dirname "$WORK")"; do
-    [ ! -e "$dir/.victory-root" ] || fail "$dir contains .victory-root; choose a work dir outside source trees."
-done
 
 export PATH="/opt/homebrew/bin:$PATH"
 command -v rustup >/dev/null || fail 'Install Rust with rustup.'
@@ -75,15 +83,13 @@ FLAGS_RECORD='-C link-arg=-Wl,--no-insert-timestamp --remap-path-prefix=<CARGO_H
 
 # env!("CARGO_MANIFEST_DIR") is compiled into the runtime (its source-tree guard, victory-core/src/policy.rs) and
 # --remap-path-prefix does not change it, so every run builds in the same directory: $WORK/src.
-src="$WORK/src"
-out="$WORK/out"
-rm -rf "$out"
-mkdir -p "$out"
+# Only these flags apply: flags inherited from the environment would make the builds differ.
+unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
+reset_owned_subdir "$WORK" out
 i=1
 while [ "$i" -le "$RUNS" ]; do
     printf 'Clean build %s of %s in %s\n' "$i" "$RUNS" "$src"
-    rm -rf "$src"
-    mkdir "$src"
+    reset_owned_subdir "$WORK" src
     git -C "$src" init --quiet
     git -C "$src" fetch --quiet --depth=1 -- "$SOURCE_REPO" "$PIN"
     git -C "$src" checkout --quiet --detach "$PIN"
@@ -101,7 +107,7 @@ while [ "$i" -le "$RUNS" ]; do
 done
 
 manifest="$WORK/build-manifest.txt"
-write_build_manifest "$manifest" "$ROOT" "$out/run-1/victory.exe" "$FLAGS_RECORD"
+write_build_manifest "$manifest" "$ROOT" "$out/run-1/victory.exe" "repro-check profile: $FLAGS_RECORD"
 same_full=1
 same_stripped=1
 same_sections=1

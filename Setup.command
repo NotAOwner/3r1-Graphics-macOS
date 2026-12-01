@@ -89,7 +89,8 @@ else
     cp "$build/target/x86_64-pc-windows-gnu/release/victory.exe" "$DXC_DIR/dxcompiler.dll" "$DXC_DIR/dxil.dll" "$build/bin/"
     (cd "$build/bin" && /usr/bin/shasum -a 256 victory.exe dxcompiler.dll dxil.dll > runtime.sha256)
     # Metadata beside the runtime, not part of runtime.sha256: the integrity check is unchanged.
-    write_build_manifest "$build/bin/build-manifest.txt" "$ROOT" "$build/bin/victory.exe" "${RUSTFLAGS:-}"
+    write_build_manifest "$build/bin/build-manifest.txt" "$ROOT" "$build/bin/victory.exe" \
+        "$(rustflags_record "${RUSTFLAGS:-}")"
     [ ! -e "$BIN" ] || fail "Una seconda installazione ha già creato $BIN."
     /bin/mv -n "$build/bin" "$STATE"
     [ ! -e "$build/bin" ] || fail "Installazione concorrente rilevata."
