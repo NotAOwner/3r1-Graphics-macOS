@@ -99,14 +99,27 @@ if [ "$MACOS_PERF" -eq 1 ]; then
 fi
 
 if [ -n "$FAST_SERVER" ]; then
+    # lsof can miss a running FastWine executable on macOS. Match the exact
+    # executable path and current UID instead of matching a process name.
+    fastwine_running() {
+        /bin/ps -axww -o uid=,comm= | /usr/bin/awk -v uid="$(id -u)" -v path="$FAST_SERVER" '
+            $1 == uid {
+                sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "")
+                if ($0 == path) found=1
+            }
+            END { exit !found }'
+    }
     # Start the patched server before the bottle loads a Windows process.
-    "$WINE" --bottle "$BOTTLE" --no-update --ux-app "$FAST_SERVER" -p >> "$log" 2>&1 < /dev/null &
-    for attempt in 1 2 3 4 5; do
-        /usr/sbin/lsof -t "$FAST_SERVER" >/dev/null 2>&1 && break
-        sleep 1
-    done
-    /usr/sbin/lsof -t "$FAST_SERVER" >/dev/null 2>&1 ||
-        fail 'FastWine non risponde. Chiudi i programmi nella bottle e riprova.'
+    if ! fastwine_running; then
+        "$WINE" --bottle "$BOTTLE" --no-update --ux-app "$FAST_SERVER" -p >> "$log" 2>&1 < /dev/null &
+        for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            fastwine_running && break
+            sleep 1
+        done
+    fi
+    fastwine_running ||
+        fail "FastWine non rilevato. Chiudi i programmi nella bottle e controlla il log: $log"
+    printf 'FastWine executable process detected (path + UID).\n'
 fi
 
 cd "$BIN"
