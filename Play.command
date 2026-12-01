@@ -117,8 +117,12 @@ if [ -n "$FAST_SERVER" ]; then
             sleep 1
         done
     fi
-    fastwine_running ||
+    if ! fastwine_running; then
+        if /usr/bin/grep -Fq 'failed to load l_intl.nls' "$log"; then
+            fail "FastWine non trova i dati NLS. Verifica ../share/wine/nls/l_intl.nls rispetto al suo binario e il collegamento share/wine verso il CrossOver selezionato. Log: $log"
+        fi
         fail "FastWine non rilevato. Chiudi i programmi nella bottle e controlla il log: $log"
+    fi
     printf 'FastWine executable process detected (path + UID).\n'
 fi
 
