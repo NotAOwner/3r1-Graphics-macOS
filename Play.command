@@ -5,6 +5,7 @@ ROOT=$(cd "$(dirname "$0")" && pwd -P)
 source "$ROOT/scripts/graphics-v5-common.sh"
 BUDGET=70
 CHECK=0
+MACOS_PERF=0
 FAST_SERVER=${GRAPHICS_V5_FAST_SERVER:-}
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -14,9 +15,10 @@ while [ "$#" -gt 0 ]; do
         --fast-server)
             [ "$#" -ge 2 ] && [ -n "$2" ] || fail 'Indica il percorso al wineserver.'
             FAST_SERVER=$2; shift 2 ;;
+        --macos-perf) MACOS_PERF=1; shift ;;
         --check) CHECK=1; shift ;;
         --help|-h)
-            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--check]\n'
+            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--macos-perf] [--check]\n'
             exit 0 ;;
         *) fail "Opzione sconosciuta: $1. Usa --help." ;;
     esac
@@ -56,6 +58,12 @@ export VICTORY_ALIAS=1 VICTORY_ALIAS_POOL=1 VICTORY_ALIAS_TILES=1 VICTORY_WAVE_P
 export VICTORY_MAC_PRIMITIVE_VARYINGS=1 VICTORY_PER_VERTEX_SOLVED=0 VICTORY_LAND_ECHO=0
 export VICTORY_AMBIENT=1 VICTORY_AUDIO_DOWNMIX=1 VICTORY_INDIRECT_BATCH=1 VICTORY_MAP_THREADS=8
 export VICTORY_JOIN_COPIES=1 VICTORY_PIPELINE_BOOK=0 VICTORY_LOG=info
+if [ "$MACOS_PERF" -eq 1 ]; then
+    export VICTORY_WAIT_RESIDENT=0 VICTORY_TEXTURE_NO_WAIT=1 VICTORY_WIDE_SPIN=150
+    export VICTORY_INDIRECT_BATCH=2 VICTORY_LIST_FAST=1 VICTORY_PIPELINE_EVERY_DRAW=0
+    export VICTORY_THIN=1 VICTORY_THIN_MAC=1 VICTORY_THIN_THREADS=10
+    export VICTORY_LATE_WAIT_LISTS=1024 VICTORY_HEAP_SYNC_EARLY=0 VICTORY_EARLY_TEXTURES_MS=2
+fi
 
 if [ -n "$FAST_SERVER" ]; then
     # Start the patched server before the bottle loads a Windows process.

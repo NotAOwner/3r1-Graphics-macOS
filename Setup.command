@@ -7,8 +7,9 @@ source "$ROOT/scripts/graphics-v5-common.sh"
 usage() {
     cat <<'USAGE'
 Uso: ./Setup.command --game-dir "/percorso/gioco" --dxc-dir "/percorso/DXC/bin/x64" [--bottle GraphicsV5] [--fast-server /percorso/wineserver]
-     ./Setup.command [--source-repo "/checkout/VIctory"] [--offline]
+     ./Setup.command [--source-repo "/checkout/VIctory"] [--offline] [--macos-perf]
 Senza i percorsi, il setup li chiede nel Terminale. --offline richiede sorgente locale e dipendenze Cargo già in cache.
+--macos-perf applica anche le patch opzionali Rosetta wide-stores e ottimizzazioni CPU/UMA Apple Silicon.
 USAGE
 }
 
@@ -18,6 +19,7 @@ BOTTLE=GraphicsV5
 FAST_SERVER=${GRAPHICS_V5_FAST_SERVER:-}
 SOURCE_REPO=$UPSTREAM
 OFFLINE=()
+MACOS_PERF=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --game-dir|--dxc-dir|--bottle|--source-repo|--fast-server)
@@ -31,6 +33,7 @@ while [ "$#" -gt 0 ]; do
             esac
             shift 2 ;;
         --offline) OFFLINE=(--offline); shift ;;
+        --macos-perf) MACOS_PERF=1; shift ;;
         --help|-h) usage; exit 0 ;;
         *) fail "Opzione sconosciuta: $1. Usa --help." ;;
     esac
@@ -70,6 +73,12 @@ else
     git -C "$build" fetch --quiet --depth=1 -- "$SOURCE_REPO" "$PIN"
     git -C "$build" checkout --quiet --detach "$PIN"
     patches=("$ROOT/docs/graphics-v5-v4-base.patch" "$ROOT/docs/graphics-v5-xor-water-recovery.patch")
+    if [ "$MACOS_PERF" -eq 1 ]; then
+        patches+=(
+            "$ROOT/docs/graphics-v5-rosetta-wide-stores.patch"
+            "$ROOT/docs/graphics-v5-macos-perf.patch"
+        )
+    fi
     git -C "$build" apply --check "${patches[@]}"
     git -C "$build" apply "${patches[@]}"
     if [ "${OFFLINE[0]:-}" = --offline ]; then
