@@ -8,6 +8,16 @@
 
 3r1 Graphics macOS (già Leonida-macOS) è un progetto indipendente di ricerca sulla compatibilità e sulle prestazioni di una copia Xbox Series autorizzata e compatibile di GTA VI, tramite VIctory, CrossOver e D3DMetal. Non è un porting nativo né una versione ufficiale del gioco. Non distribuisce dati di gioco, eseguibili proprietari o chiavi.
 
+## Ultima ricerca locale — Graphics V10.13 (2 dicembre 2026)
+
+- **V9.5:** scena Storia visibile su M1 Max, 32 GB, con upscaler temporale originale e scala interna 50%.
+- **FSR 4.1.2 ARM64 INT8-SIMD:** tre frame sintetici validati tramite IPC; media dei due frame a caldo 6,902 ms. Non ancora integrato nel gameplay.
+- **V10.12:** cinque tracce GPU e 2.781 target diagnostici acquisiti; individuati shader temporale candidato e binding di colore, profondità e motion.
+- **V10.13:** proposta di cattura raw mirata, da compilare e validare. L'upscaler originale rimane il fallback.
+- **Prestazioni:** un campione diagnostico riporta 6,2 FPS; 30 FPS reali sostenuti su M1 Max ancora da raggiungere e verificare. I benchmark M5 Pro dei contributori sono separati.
+
+[Checkpoint tecnico V10, evidenze e limiti](docs/graphics-v10-temporal-checkpoint-2026-12-02.md). Queste tappe locali non sono funzionalità già distribuite dallo script di installazione pubblico.
+
 ## Ultimi progressi — Waves 7–9 (1 dicembre 2026)
 
 Il profilo sperimentale facoltativo `--macos-perf` integra le [Waves 7–8 (#36)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/36) e [Wave 9 (#38)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/38). Il profilo standard Graphics V5 rimane separato.
