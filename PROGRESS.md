@@ -1,5 +1,9 @@
 # macOS progress
 
+## Graphics V10.24.1 recovery and profiling · 2 December 2026
+
+The isolated recovery booted to visible dock rendering on M1 Max. The recovery log reported a 6.1 host FPS median in high-draw windows. Separate CPU and Metal captures showed substantial compute activity and partial GPU attribution. [Measurements, provenance and acceptance criteria](docs/graphics-v10-24-1-m1-max-2026-12-02.md).
+
 ## Graphics V10 local research · 2 December 2026
 
 V9.5 is the local visible-world reference. V10.6/V10.11.1's experimental FFX route retained menus, audio and input but showed a black 3D scene. The separate ARM64 FSR 4.1.2 INT8-SIMD worker passed three synthetic IPC frames (mean 6.902 ms for the two warm frames). V10.12 diagnostic inventory reported five GPU operation traces and 2,781 PNG targets. Offline dependency analysis identified compute shader candidate `df11dcd012cd7382` and downstream fullscreen passes; temporal metadata and actual GPU execution order remain unverified. V10.13 targeted raw readback is proposed, not yet compiled or validated. A late diagnostic sample reported 6.2 FPS (162.2 ms/frame), not a sustained benchmark. The local 30 real FPS target remains open; contributor benchmarks and Native Metal research are separate.

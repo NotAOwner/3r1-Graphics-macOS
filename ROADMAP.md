@@ -1,5 +1,14 @@
 # macOS roadmap
 
+## V10.24.1 recovery and performance gates
+
+- [x] Restore an isolated, hash-verified launch path and verify visible world rendering on M1 Max.
+- [x] Capture CPU and Metal activity during world rendering.
+- [ ] Match scene workload in Upload Ahead comparisons and identify the dominant compute passes.
+- [ ] Measure 30 real FPS and a 25 FPS 1% low along a 15-minute interactive route.
+
+[Current measurements and limitations](docs/graphics-v10-24-1-m1-max-2026-12-02.md).
+
 ## Active research — Graphics V10 (2 December 2026)
 
 - [x] Preserve the locally working V9.5 visual baseline; document the black-scene regression in the experimental FFX route.
