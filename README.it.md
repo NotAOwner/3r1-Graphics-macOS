@@ -1,6 +1,6 @@
 # 3r1 Graphics macOS
 
-**Ricerca sperimentale di compatibilità e prestazioni su Apple Silicon — Graphics V5 + Waves 7–9, VIctory-first, D3DMetal-first.**
+**Ricerca sperimentale di compatibilità e prestazioni su Apple Silicon — Graphics V5 + Waves 7–12, VIctory-first, D3DMetal-first.**
 
 [English](README.md) · [Tutorial italiano](docs/graphics-v5-tutorial.it.md) · [English tutorial](docs/graphics-v5-tutorial.md) · [Roadmap](ROADMAP.md) · [Progressi](PROGRESS.md) · [CI](https://github.com/fabriziodee/3r1-Graphics-macOS/actions)
 
@@ -22,9 +22,9 @@ Il profilo isolato è arrivato alla scena del molo. Il rapporto riassume le acqu
 
 [Checkpoint tecnico V10, evidenze e limiti](docs/graphics-v10-temporal-checkpoint-2026-12-02.md). Queste tappe locali non sono funzionalità già distribuite dallo script di installazione pubblico.
 
-## Ultimi progressi — Waves 7–9 (1 dicembre 2026)
+## Ultimi progressi — Waves 7–12 (2 dicembre 2026)
 
-Il profilo sperimentale facoltativo `--macos-perf` integra le [Waves 7–8 (#36)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/36) e [Wave 9 (#38)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/38). Il profilo standard Graphics V5 rimane separato.
+Il profilo sperimentale facoltativo `--macos-perf` integra le [Waves 7–8 (#36)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/36), [Wave 9 (#38)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/38), [Wave 10 (#39)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/39) e [Wave 11 (#41)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/41), insieme alle ottimizzazioni CPU open-world e nitidezza texture di Wave 12. Il profilo standard Graphics V5 rimane separato.
 
 | Ottimizzazione | Risultato riportato |
 | --- | --- |
@@ -34,12 +34,15 @@ Il profilo sperimentale facoltativo `--macos-perf` integra le [Waves 7–8 (#36)
 | Copie AliasCopy | 78 → 0 per frame |
 | Tempo GPU mediano | 30,25 → 28,30 ms |
 | Cache Metal PSO | 604 → 468 MB |
+| Wave 10 (eliminazione stalli) | 41,3 FPS a regime (1080p @ 0,5); minimo compilazione a freddo 1,7–2,2 → 11,2 FPS (1.142 pipeline); `let_go_idle` 55,6 → 0,0 ms; `texback` 202,7 → 2,2 ms med |
+| Wave 11 (MetalFX 4 + RCAS + 16:9) | `--sharp-30` (`1286×723 → 1080p`): 35,9 a regime / 40,3 picco FPS; `--quality-4k` (`3840×2160`): 25,7 a regime / 31,4 picco FPS; aggiunto `--quality-1440p` (`1280×720 → 1440p`) |
+| Wave 12 (clamp MIP + CPU prep) | Clamp MIP LOD bias unwind-safe `>= -2,0` (scala `< 0,5`), 0 avvisi UAV non specchiati; `sync_heaps` 11,8–13,9 → 3,7–6,3 ms; contesa slot dinamici 27–53 → 0,3–0,4 ms; `--quality-1440p` +47,7% FPS / -21,7% prep, `--sharp-30` +27,6% FPS / -30,4% prep (run da 80 s senza contesa) |
 
-Benchmark riportati da Yomariano su M5 Pro, 64 GB, CrossOver 26.3 e D3DMetal 4.0b3; output 1920×1080, scala interna 0,5 (960×540), salvo il picco a 0,4 (768×432). Non sono risultati locali M1 Max né prova di gameplay completo. Wave 9 modifica anche il traduttore shader con fingerprint dedicati: non presumere la compatibilità della vecchia cache. La CI e i test sintetici non sostituiscono le verifiche GPU.
+Benchmark riportati da Yomariano su M5 Pro, 64 GB, CrossOver 26.3 e D3DMetal 4.0b3 (Waves 6–10 a 1920×1080 / scala 0,5 salvo il picco a 0,4; Waves 11–12 con `--sharp-30`, `--quality-1440p` e `--quality-4k` con Apple MetalFX 4 Temporal e RCAS solo sul piano di gioco). Non sono risultati locali M1 Max né prova di gameplay completo. Wave 9 modifica il traduttore shader con fingerprint dedicati (non presumere compatibilità con cache pre-Wave-9); Waves 10–12 non toccano `victory-shader` né `shader_cache.rs` e preservano le cache `-macos-perf` di Wave 9. La CI e i test sintetici non sostituiscono le verifiche GPU.
 
 ### Contributori principali
 
-- [Yomariano](https://github.com/yomariano): overlay GPTK/D3DMetal (#33), ottimizzazioni Rosetta/CPU/UMA (#34), cache descriptor e sincronizzazione GPU (#36), alias zero-copy, mesh shader dinamici, sincronizzazione heap, upload texture e profiler GPU opzionale (#38). [Report Wave 9](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22#issuecomment-7322492458).
+- [Yomariano](https://github.com/yomariano): overlay GPTK/D3DMetal (#33), ottimizzazioni Rosetta/CPU/UMA (#34), cache descriptor e sincronizzazione GPU (#36), alias zero-copy, mesh shader dinamici, sincronizzazione heap, upload texture e profiler GPU opzionale (#38), eliminazione stalli compilazione/sweep/readback e fix budget indiretto Darwin (#39), Apple MetalFX 4 Temporal nativo, RCAS solo sul piano di gioco, presentazione 16:9 e preset (#41), e clamp MIP bias & ottimizzazioni CPU open-world di Wave 12. [Report Wave 9](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22#issuecomment-7322492458).
 - [Pumpinator](https://github.com/Pumpinator): correzione launcher CrossOver (#29), manifest e riproducibilità (#32), benchmark M6 32 GB, diagnosi MSync, pressione memoria, fence e riavvii GPU. Ha riportato una sessione di circa 30 minuti senza freeze con MSync disattivato e recupero acqua/fisica della barca tramite texture readback su un runtime esterno. [Test MSync](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22#issuecomment-7301175406) · [Test acqua](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22#issuecomment-7312435448). Il suo benchmark Metal diretto riguarda un fork esterno, non una funzionalità integrata qui.
 
 [Guida ai profili sperimentali](docs/graphics-v5-experimental.md) · [Discussione prestazioni #22](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22)
