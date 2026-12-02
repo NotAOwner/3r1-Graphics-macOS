@@ -1,5 +1,11 @@
 # macOS progress
 
+## Graphics V10 local research · 2 December 2026
+
+V9.5 is the local visible-world reference. V10.6/V10.11.1's experimental FFX route retained menus, audio and input but showed a black 3D scene. The separate ARM64 FSR 4.1.2 INT8-SIMD worker passed three synthetic IPC frames (mean 6.902 ms for the two warm frames). V10.12 diagnostic inventory reported five GPU operation traces and 2,781 PNG targets. Offline dependency analysis identified compute shader candidate `df11dcd012cd7382` and downstream fullscreen passes; temporal metadata and actual GPU execution order remain unverified. V10.13 targeted raw readback is proposed, not yet compiled or validated. A late diagnostic sample reported 6.2 FPS (162.2 ms/frame), not a sustained benchmark. The local 30 real FPS target remains open; contributor benchmarks and Native Metal research are separate.
+
+[Detailed checkpoint](docs/graphics-v10-temporal-checkpoint-2026-12-02.md).
+
 ## Graphics V5 on M1 Max · 29 November 2026
 
 The operator reached the boat scene locally and reported visible water, reflections and boat geometry. Graphics V5 retains the ordinary mesh-shader recovery and adds pipe-specific XOR addressing for the water height map. The two source patches, runtime baseline and sanitized results are in the [Graphics V5 checkpoint](docs/graphics-v5-checkpoint.md).
