@@ -1,5 +1,17 @@
 # macOS roadmap
 
+## Active research — Graphics V10 (2 December 2026)
+
+- [x] Preserve the locally working V9.5 visual baseline; document the black-scene regression in the experimental FFX route.
+- [x] Validate ARM64 FSR 4.1.2 INT8-SIMD and shared-FD IPC on synthetic frames.
+- [x] Capture GPU traces and identify a candidate temporal pass and descriptor bindings.
+- [ ] Compile and validate V10.13 targeted raw capture without replacing the game output.
+- [ ] Validate actual pre-dispatch inputs, GPU synchronization, motion/depth conventions, jitter, exposure and history semantics.
+- [ ] Validate real-frame FSR output in shadow mode; preserve tone mapping, HUD, history and original fallback before any replacement.
+- [ ] Profile and reduce CPU preparation, missing pipeline draws and texture residency waits; verify 15 and 30 sustained real FPS on M1 Max along a fixed story route with diagnostics disabled.
+
+[Checkpoint and acceptance gates](docs/graphics-v10-temporal-checkpoint-2026-12-02.md). This is local research; the public Graphics V5 and merged Waves profiles retain their existing acceptance criteria.
+
 ## Active priorities — Graphics V5
 
 | Milestone | Acceptance |
