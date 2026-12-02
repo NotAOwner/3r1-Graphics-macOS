@@ -155,9 +155,10 @@ class TestGptkOverlay(unittest.TestCase):
             self.assertIn(f'CX_APPLEGPTK_LIBD3DSHARED_PATH="{overlay}/lib64/apple_gptk/external/libd3dshared.dylib"', cx_env)
             self.assertFalse((state / "session.lock").exists())
 
-            # 3. GRAPHICS_V5_USE_STOCK_D3DM=1 bypasses auto-detected overlay
+            # 3. GRAPHICS_V5_USE_STOCK_D3DM=1 bypasses auto-detected overlay and clears inherited CX_ENV
             env_stock = env.copy()
             env_stock["GRAPHICS_V5_USE_STOCK_D3DM"] = "1"
+            env_stock["CX_ENV"] = 'CX_ROOT="/stale/overlay"'
             res = subprocess.run(["bash", str(PLAY_COMMAND)], env=env_stock, capture_output=True, text=True, check=False)
             self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
             self.assertNotIn("(overlay)", res.stdout)

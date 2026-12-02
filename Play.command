@@ -268,6 +268,8 @@ fi
 cd "$BIN"
 if [ -n "$GPTK_OVERLAY_CX_ROOT" ]; then
     export CX_ENV="CX_ROOT=\"$GPTK_OVERLAY_CX_ROOT\" CX_APPLEGPTK_LIBD3DSHARED_PATH=\"$GPTK_OVERLAY_CX_ROOT/lib64/apple_gptk/external/libd3dshared.dylib\""
+else
+    unset CX_ENV
 fi
 /usr/bin/caffeinate -dim "$WINE" --bottle "$BOTTLE" --no-update --cx-app \
     "Z:$BIN/victory.exe" run "Z:$GAME_DIR/game_scarlett_master.exe" --console "$CONSOLE" --execute >> "$log" 2>&1

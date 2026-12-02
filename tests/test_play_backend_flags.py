@@ -12,6 +12,7 @@ No game files, no real Wine or GPU; needs bash, shasum, caffeinate and PlistBudd
 
 import hashlib
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -22,6 +23,24 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 PLAY_COMMAND = REPO_ROOT / "Play.command"
 WANTED = ("D3DM_MTL4", "VICTORY_MAC_PRIMITIVE_VARYINGS", "VICTORY_PER_VERTEX_CENTER", "CX_ENV")
 MAC_TOOLS = all(Path(p).is_file() for p in ("/usr/bin/caffeinate", "/usr/bin/shasum", "/usr/libexec/PlistBuddy"))
+
+
+def _find_bash() -> str | None:
+    """Resolve Git for Windows' bash on Windows (not WSL's System32 stub), PATH's elsewhere."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    git = shutil.which("git")
+    if git:
+        folder = os.path.dirname(os.path.realpath(git))
+        for _ in range(3):
+            folder = os.path.dirname(folder)
+            for candidate in (
+                os.path.join(folder, "bin", "bash.exe"),
+                os.path.join(folder, "usr", "bin", "bash.exe"),
+            ):
+                if os.path.isfile(candidate):
+                    return candidate
+    return None
 
 
 def write_plist(path: Path, version: str) -> None:
@@ -137,7 +156,16 @@ class BackendFlags(unittest.TestCase):
 
 class Syntax(unittest.TestCase):
     def test_bash_syntax(self):
-        res = subprocess.run(["bash", "-n", str(PLAY_COMMAND)], capture_output=True, text=True, check=False)
+        bash = _find_bash()
+        if not bash:
+            self.skipTest("bash not available")
+        res = subprocess.run(
+            [bash, "-n", "Play.command"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         self.assertEqual(res.returncode, 0, res.stderr)
 
 

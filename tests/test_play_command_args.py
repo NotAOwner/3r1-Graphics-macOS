@@ -129,6 +129,8 @@ class TestPlayCommandArgs(unittest.TestCase):
             env["GRAPHICS_V5_HOME"] = str(state)
             env["GRAPHICS_V5_BOTTLES"] = str(bottles)
             env["GRAPHICS_V5_CROSSOVER_APP"] = str(cx_app)
+            for k in ("GRAPHICS_V5_GPTK_CX_ROOT", "GRAPHICS_V5_USE_STOCK_D3DM", "GRAPHICS_V5_FAST_SERVER"):
+                env.pop(k, None)
 
             res = subprocess.run(
                 ["bash", str(PLAY_COMMAND)],

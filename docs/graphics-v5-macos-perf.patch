@@ -9381,7 +9381,7 @@ index 0000000..ab38e5b
 +    }
 +}
 diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
-index f07bb2a..e7bb65e 100644
+index f07bb2a..0cc2b27 100644
 --- a/crates/victory-gpu/src/host.rs
 +++ b/crates/victory-gpu/src/host.rs
 @@ -113,14 +113,19 @@ pub(crate) fn moment() -> u64 {
@@ -11753,10 +11753,70 @@ index f07bb2a..e7bb65e 100644
              target.BlendEnable = true.into();
              target.SrcBlend = if blending == Blend::Straight { D3D12_BLEND_SRC_ALPHA } else { D3D12_BLEND_ONE };
              target.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
-@@ -8699,10 +9921,132 @@ fn present_output_size(hwnd: HWND, width: u32, height: u32) -> (u32, u32) {
-     (width.max(w), height.max(h))
+@@ -8676,10 +9898,51 @@ fn present_scale_factor(hwnd: HWND) -> f64 {
+     })
  }
  
+-/// The output size the window backing can show, never below the presented
+-/// size. Bigger presented frames stay on the old direct-copy path (the
+-/// compositor already scales those down correctly); smaller ones are scaled
+-/// by us because D3DMetal does not scale them up in a Retina window.
++/// Computes the swap-chain buffer size for presenting `(src_w, src_h)` into a
++/// window backing of `(win_w, win_h)`:
++/// - Preserves the window backing's `win_w : win_h` aspect ratio so macOS
++///   compositor scaling never stretches letterboxed/pillarboxed frames.
++/// - Never below `(src_w, src_h)` when the scaled window fits within `8192` px,
++///   preserving 1:1 supersampled detail (e.g. 4K on a Retina MacBook) and keeping
++///   exact-aspect direct-copy intact on 16:9 displays.
++fn present_swap_size(src_w: u32, src_h: u32, win_w: u32, win_h: u32) -> (u32, u32) {
++    const MAX_DIM: u32 = 16384;
++    const MAX_SCALE_DIM: u32 = 8192;
++    if win_w == 0 || win_h == 0 {
++        return (src_w, src_h);
++    }
++    if src_w == 0 || src_h == 0 {
++        return (win_w.min(MAX_DIM), win_h.min(MAX_DIM));
++    }
++    if win_w >= src_w && win_h >= src_h {
++        return (win_w.min(MAX_DIM), win_h.min(MAX_DIM));
++    }
++    let lhs = u128::from(src_w) * u128::from(win_h);
++    let rhs = u128::from(src_h) * u128::from(win_w);
++    if lhs == rhs {
++        return (src_w, src_h);
++    }
++    let (out_w, out_h) = if lhs > rhs {
++        // Window is taller/narrower than source: match `src_w`, grow `out_h` (even for symmetric bars).
++        let raw_h = (lhs + u128::from(win_w) / 2) / u128::from(win_w);
++        let h = ((raw_h + 1) & !1).max(u128::from(src_h));
++        (u128::from(src_w), h)
++    } else {
++        // Window is wider than source: match `src_h`, grow `out_w` (even for symmetric bars).
++        let raw_w = (rhs + u128::from(win_h) / 2) / u128::from(win_h);
++        let w = ((raw_w + 1) & !1).max(u128::from(src_w));
++        (w, u128::from(src_h))
++    };
++    if out_w <= u128::from(MAX_SCALE_DIM) && out_h <= u128::from(MAX_SCALE_DIM) {
++        (out_w as u32, out_h as u32)
++    } else {
++        (win_w.min(MAX_DIM), win_h.min(MAX_DIM))
++    }
++}
++
++/// The output size the window backing can show, preserving the window's aspect
++/// ratio so non-16:9 displays letterbox/pillarbox without stretching, and never
++/// below the presented size for normal window aspects.
+ fn present_output_size(hwnd: HWND, width: u32, height: u32) -> (u32, u32) {
+     if !present_scaling() {
+         return (width, height);
+@@ -8696,13 +9959,135 @@ fn present_output_size(hwnd: HWND, width: u32, height: u32) -> (u32, u32) {
+     let factor = present_scale_factor(hwnd);
+     let w = (f64::from(cw) * factor).round() as u32;
+     let h = (f64::from(ch) * factor).round() as u32;
+-    (width.max(w), height.max(h))
++    present_swap_size(width, height, w, h)
++}
++
 +/// Cached 2-slot shader-visible descriptor heap ring for [`record_present_scale`]
 +/// and [`record_present_composite`], avoiding `CreateDescriptorHeap` + destroy
 +/// on every present.
@@ -11871,14 +11931,14 @@ index f07bb2a..e7bb65e 100644
 +            MaxDepth: 1.0,
 +        },
 +        RECT {
-+            left: x as i32,
-+            top: y as i32,
-+            right: (x + w) as i32,
-+            bottom: (y + h) as i32,
++            left: i32::try_from(x).unwrap_or(i32::MAX),
++            top: i32::try_from(y).unwrap_or(i32::MAX),
++            right: i32::try_from(x.saturating_add(w)).unwrap_or(i32::MAX),
++            bottom: i32::try_from(y.saturating_add(h)).unwrap_or(i32::MAX),
 +        },
 +    )
-+}
-+
+ }
+ 
  /// Records the scale of `texture` into `back` through the pass above, both
  /// already in shader-resource and render-target states, written as `blend`
 -/// says. One descriptor heap per present is simple and enough here; it is
@@ -11888,7 +11948,7 @@ index f07bb2a..e7bb65e 100644
  fn record_present_scale(
      host: &Host,
      copy: &HostList,
-@@ -8710,60 +10054,104 @@ fn record_present_scale(
+@@ -8710,60 +10095,104 @@ fn record_present_scale(
      back: &ID3D12Resource,
      format: DXGI_FORMAT,
      input_format: DXGI_FORMAT,
@@ -12034,7 +12094,7 @@ index f07bb2a..e7bb65e 100644
          list.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4));
          list.DrawInstanced(3, 1, 0, 0);
          copy.keep(&heap);
-@@ -8783,7 +10171,19 @@ fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
+@@ -8783,7 +10212,19 @@ fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
      })
  }
  
@@ -12055,7 +12115,7 @@ index f07bb2a..e7bb65e 100644
  
  struct Presenter {
      swap_chain: IDXGISwapChain3,
-@@ -8809,6 +10209,7 @@ struct Meter {
+@@ -8809,6 +10250,7 @@ struct Meter {
      #[cfg(feature = "diagnostics")]
      copy_stats_frames: u64,
      drawn: u64,
@@ -12063,7 +12123,7 @@ index f07bb2a..e7bb65e 100644
      logged: std::time::Instant,
      /// The caption the window had, once read.
      caption: Option<Vec<u16>>,
-@@ -8817,12 +10218,14 @@ struct Meter {
+@@ -8817,12 +10259,14 @@ struct Meter {
  impl Meter {
      fn new() -> Self {
          let now = std::time::Instant::now();
@@ -12079,7 +12139,7 @@ index f07bb2a..e7bb65e 100644
              logged: now,
              caption: None,
          }
-@@ -8836,10 +10239,15 @@ impl Meter {
+@@ -8836,10 +10280,15 @@ impl Meter {
  
      /// Counts a presented frame.
      fn frame(&mut self, hwnd: HWND) {
@@ -12095,7 +12155,7 @@ index f07bb2a..e7bb65e 100644
          self.frames += 1;
          #[cfg(feature = "diagnostics")]
          {
-@@ -9175,7 +10583,7 @@ impl Host {
+@@ -9175,7 +10624,7 @@ impl Host {
              // SAFETY: no back buffer is held; every submission was waited for.
              let resized = unsafe {
                  p.swap_chain
@@ -12104,7 +12164,7 @@ index f07bb2a..e7bb65e 100644
              };
              match resized {
                  Ok(()) => {
-@@ -9227,13 +10635,14 @@ impl Host {
+@@ -9227,13 +10676,14 @@ impl Host {
                  None => &p.copy,
              };
              copy.reset();
@@ -12122,7 +12182,7 @@ index f07bb2a..e7bb65e 100644
              let source_state = if scaled {
                  D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
              } else {
-@@ -9244,18 +10653,82 @@ impl Host {
+@@ -9244,18 +10694,82 @@ impl Host {
              } else {
                  D3D12_RESOURCE_STATE_COPY_DEST
              };
@@ -12210,7 +12270,7 @@ index f07bb2a..e7bb65e 100644
                      p.width,
                      p.height,
                      Blend::Replace,
-@@ -9267,35 +10740,9 @@ impl Host {
+@@ -9267,35 +10781,9 @@ impl Host {
                          tracing::warn!(width, height, "present scale not recorded: the frame stays empty")
                      });
                  }
@@ -12249,7 +12309,7 @@ index f07bb2a..e7bb65e 100644
                  list.ResourceBarrier(&[transition(
                      &back,
                      D3D12_RESOURCE_STATE_RENDER_TARGET,
-@@ -9335,14 +10782,22 @@ impl Host {
+@@ -9335,14 +10823,22 @@ impl Host {
              p.panel.draw(self, copy, &back, (width, height), format);
              #[cfg(not(feature = "diagnostics"))]
              let _ = frame;
@@ -12280,7 +12340,7 @@ index f07bb2a..e7bb65e 100644
              copy.close();
              let flown = match slot {
                  Some(i) => {
-@@ -9405,7 +10860,7 @@ impl Host {
+@@ -9405,7 +10901,7 @@ impl Host {
                      Quality: 0,
                  },
                  BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
@@ -12289,7 +12349,7 @@ index f07bb2a..e7bb65e 100644
                  SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                  ..Default::default()
              };
-@@ -10796,5 +12251,128 @@ mod batch {   // Batch::texture_due lives here; `mod tests` is already taken at
+@@ -10796,5 +12292,460 @@ mod batch {   // Batch::texture_due lives here; `mod tests` is already taken at
          // Missing falls back to normal
          assert_eq!(ram_idle_ms(None), 10_000);
      }
@@ -12389,7 +12449,7 @@ index f07bb2a..e7bb65e 100644
 +        assert_eq!(x, 0);
 +        assert_eq!(w, u32::MAX);
 +        assert!(y + h <= u32::MAX);
-+        // Viewport and scissor match the fitted rectangle cleanly.
++        // Viewport and scissor match the fitted rectangle cleanly (and saturate on u32::MAX).
 +        let (vp, sc) = present_viewport_and_scissor(2560, 1440, 3456, 2234);
 +        assert_eq!(vp.TopLeftX, 0.0);
 +        assert_eq!(vp.TopLeftY, 145.0);
@@ -12399,6 +12459,338 @@ index f07bb2a..e7bb65e 100644
 +        assert_eq!(sc.top, 145);
 +        assert_eq!(sc.right, 3456);
 +        assert_eq!(sc.bottom, 2089);
++        let (_, sc_max) = present_viewport_and_scissor(u32::MAX, u32::MAX, u32::MAX, u32::MAX);
++        assert_eq!(sc_max.right, i32::MAX);
++        assert_eq!(sc_max.bottom, i32::MAX);
++    }
++
++    #[test]
++    fn present_swap_size_preserves_window_aspect_ratio() {
++        use super::{present_fit_rect, present_swap_size};
++        // Window backing >= source in both axes keeps exact native backing.
++        assert_eq!(present_swap_size(2560, 1440, 3024, 1964), (3024, 1964));
++        assert_eq!(present_swap_size(2560, 1440, 3008, 1632), (3008, 1632));
++        assert_eq!(present_swap_size(2560, 1440, 3456, 2234), (3456, 2234));
++        // Exact aspect match smaller than source keeps source (direct-copy path).
++        assert_eq!(present_swap_size(3840, 2160, 1920, 1080), (3840, 2160));
++        // 4K into non-16:9 MacBook / ultrawide windows preserves window aspect cleanly.
++        assert_eq!(present_swap_size(3840, 2160, 3024, 1964), (3840, 2494));
++        assert_eq!(present_swap_size(3840, 2160, 3456, 2234), (3840, 2482));
++        assert_eq!(present_swap_size(3840, 2160, 3008, 1632), (3982, 2160));
++        assert_eq!(present_swap_size(3840, 2160, 2880, 1800), (3840, 2400));
++        assert_eq!(present_swap_size(3840, 2160, 3440, 1440), (5160, 2160));
++        assert_eq!(present_swap_size(3840, 2160, 5120, 1440), (7680, 2160));
++        // 1440p into smaller 16:10 monitor preserves 16:10 swapchain.
++        assert_eq!(present_swap_size(2560, 1440, 1920, 1200), (2560, 1600));
++        // Extreme skinny window falls back to native backing without huge allocations.
++        assert_eq!(present_swap_size(3840, 2160, 200, 2000), (200, 2000));
++        // Zero dimensions are safe.
++        assert_eq!(present_swap_size(3840, 2160, 0, 1080), (3840, 2160));
++        assert_eq!(present_swap_size(0, 2160, 1920, 1200), (1920, 1200));
++
++        // End-to-end invariant: projecting the fitted rect from swapchain onto the physical
++        // window produces the exact source 16:9 aspect ratio (<0.2% error) on every display.
++        for (src_w, src_h, win_w, win_h) in [
++            (2560u32, 1440u32, 3024u32, 1964u32),
++            (2560, 1440, 3008, 1632),
++            (2560, 1440, 1920, 1200),
++            (3840, 2160, 3024, 1964),
++            (3840, 2160, 3456, 2234),
++            (3840, 2160, 3008, 1632),
++            (3840, 2160, 2880, 1800),
++            (3840, 2160, 3440, 1440),
++            (3840, 2160, 5120, 1440),
++            (3840, 2160, 1920, 1080),
++        ] {
++            let (sw, sh) = present_swap_size(src_w, src_h, win_w, win_h);
++            let (_, _, vw, vh) = present_fit_rect(src_w, src_h, sw, sh);
++            let screen_w = f64::from(vw) * f64::from(win_w) / f64::from(sw);
++            let screen_h = f64::from(vh) * f64::from(win_h) / f64::from(sh);
++            let got = screen_w / screen_h;
++            let want = f64::from(src_w) / f64::from(src_h);
++            assert!(
++                ((got - want) / want).abs() < 0.002,
++                "src={src_w}x{src_h} win={win_w}x{win_h} swap={sw}x{sh} fit={vw}x{vh} got={got:.4} want={want:.4}"
++            );
++        }
++    }
++
++    #[test]
++    fn present_scale_and_composite_letterbox_and_pillarbox_gpu() {
++        use windows::Win32::Graphics::Direct3D12::*;
++        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
++
++        let Some(host) = super::host() else {
++            return;
++        };
++        let fmt = DXGI_FORMAT_R8G8B8A8_UNORM;
++        let make_tex = |w: u32, h: u32, flags: D3D12_RESOURCE_FLAGS, init: D3D12_RESOURCE_STATES| {
++            let mut res: Option<ID3D12Resource> = None;
++            let heap = D3D12_HEAP_PROPERTIES {
++                Type: D3D12_HEAP_TYPE_DEFAULT,
++                ..Default::default()
++            };
++            let desc = D3D12_RESOURCE_DESC {
++                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
++                Width: u64::from(w),
++                Height: h,
++                DepthOrArraySize: 1,
++                MipLevels: 1,
++                Format: fmt,
++                SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
++                    Count: 1,
++                    Quality: 0,
++                },
++                Flags: flags,
++                ..Default::default()
++            };
++            // SAFETY: valid test texture creation on host device.
++            unsafe {
++                host.device
++                    .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, init, None, &mut res)
++                    .expect("test texture");
++            }
++            res.unwrap()
++        };
++        let fill_tex = |tex: &ID3D12Resource, w: u32, h: u32, rgba: [u8; 4]| {
++            let row_pitch = ((w * 4) + 255) & !255;
++            let total = (row_pitch * h) as u64;
++            let (up, ptr) = host.upload_buffer(total).expect("upload buffer");
++            // SAFETY: `ptr` points to `total` writable bytes in upload buffer.
++            unsafe {
++                let slice = std::slice::from_raw_parts_mut(ptr, total as usize);
++                for y in 0..h as usize {
++                    for x in 0..w as usize {
++                        let off = y * row_pitch as usize + x * 4;
++                        slice[off..off + 4].copy_from_slice(&rgba);
++                    }
++                }
++            }
++            let list = host.new_list().expect("upload list");
++            let dst = D3D12_TEXTURE_COPY_LOCATION {
++                pResource: std::mem::ManuallyDrop::new(Some(tex.clone())),
++                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
++                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
++            };
++            let src = D3D12_TEXTURE_COPY_LOCATION {
++                pResource: std::mem::ManuallyDrop::new(Some(up.clone())),
++                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
++                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
++                    PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
++                        Offset: 0,
++                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
++                            Format: fmt,
++                            Width: w,
++                            Height: h,
++                            Depth: 1,
++                            RowPitch: row_pitch,
++                        },
++                    },
++                },
++            };
++            // SAFETY: valid upload copy and transition to PIXEL_SHADER_RESOURCE.
++            unsafe {
++                list.list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
++                list.list.ResourceBarrier(&[super::transition(
++                    tex,
++                    D3D12_RESOURCE_STATE_COPY_DEST,
++                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
++                )]);
++                let _ = std::mem::ManuallyDrop::into_inner(dst.pResource);
++                let _ = std::mem::ManuallyDrop::into_inner(src.pResource);
++            }
++            list.keep(&up);
++            list.close();
++            host.execute(&[&list]);
++        };
++        let read_pixel = |tex: &ID3D12Resource, w: u32, h: u32| -> (usize, Vec<u8>) {
++            let row_pitch = ((w * 4) + 255) & !255;
++            let total = (row_pitch * h) as u64;
++            let mut rb: Option<ID3D12Resource> = None;
++            let heap = D3D12_HEAP_PROPERTIES {
++                Type: D3D12_HEAP_TYPE_READBACK,
++                ..Default::default()
++            };
++            let desc = D3D12_RESOURCE_DESC {
++                Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
++                Width: total,
++                Height: 1,
++                DepthOrArraySize: 1,
++                MipLevels: 1,
++                SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
++                    Count: 1,
++                    Quality: 0,
++                },
++                Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
++                ..Default::default()
++            };
++            // SAFETY: valid readback buffer creation, copy, and map.
++            unsafe {
++                host.device
++                    .CreateCommittedResource(
++                        &heap,
++                        D3D12_HEAP_FLAG_NONE,
++                        &desc,
++                        D3D12_RESOURCE_STATE_COPY_DEST,
++                        None,
++                        &mut rb,
++                    )
++                    .expect("readback buffer");
++            }
++            let rb = rb.unwrap();
++            let list = host.new_list().expect("readback list");
++            let dst = D3D12_TEXTURE_COPY_LOCATION {
++                pResource: std::mem::ManuallyDrop::new(Some(rb.clone())),
++                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
++                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
++                    PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
++                        Offset: 0,
++                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
++                            Format: fmt,
++                            Width: w,
++                            Height: h,
++                            Depth: 1,
++                            RowPitch: row_pitch,
++                        },
++                    },
++                },
++            };
++            let src = D3D12_TEXTURE_COPY_LOCATION {
++                pResource: std::mem::ManuallyDrop::new(Some(tex.clone())),
++                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
++                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
++            };
++            // SAFETY: valid barrier + copy + CPU readback after synchronous execute.
++            let bytes = unsafe {
++                list.list.ResourceBarrier(&[super::transition(
++                    tex,
++                    D3D12_RESOURCE_STATE_RENDER_TARGET,
++                    D3D12_RESOURCE_STATE_COPY_SOURCE,
++                )]);
++                list.list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
++                list.list.ResourceBarrier(&[super::transition(
++                    tex,
++                    D3D12_RESOURCE_STATE_COPY_SOURCE,
++                    D3D12_RESOURCE_STATE_RENDER_TARGET,
++                )]);
++                let _ = std::mem::ManuallyDrop::into_inner(dst.pResource);
++                let _ = std::mem::ManuallyDrop::into_inner(src.pResource);
++                list.close();
++                host.execute(&[&list]);
++                let mut mapped: *mut std::ffi::c_void = std::ptr::null_mut();
++                rb.Map(0, None, Some(&mut mapped)).expect("map readback");
++                let out = std::slice::from_raw_parts(mapped.cast::<u8>(), total as usize).to_vec();
++                rb.Unmap(0, None);
++                out
++            };
++            (row_pitch as usize, bytes)
++        };
++        let px = |buf: &[u8], pitch: usize, x: u32, y: u32| -> [u8; 4] {
++            let off = y as usize * pitch + x as usize * 4;
++            [buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]
++        };
++
++        // 16:9 green base texture + premultiplied 50%-red UI overlay.
++        let base = make_tex(160, 90, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
++        let over = make_tex(160, 90, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
++        fill_tex(&base, 160, 90, [0, 255, 0, 255]);
++        fill_tex(&over, 160, 90, [128, 0, 0, 128]);
++
++        // 1) Letterbox (320x200, 16:10 -> fitted rect (0, 10, 320, 180)): single-plane scale.
++        let rt_lb = make_tex(
++            320,
++            200,
++            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
++            D3D12_RESOURCE_STATE_RENDER_TARGET,
++        );
++        let list = host.new_list().expect("letterbox list");
++        assert!(super::record_present_scale(
++            host,
++            &list,
++            &base,
++            &rt_lb,
++            fmt,
++            fmt,
++            160,
++            90,
++            320,
++            200,
++            super::Blend::Replace,
++        )
++        .is_some());
++        list.close();
++        host.execute(&[&list]);
++        let (pitch, img) = read_pixel(&rt_lb, 320, 200);
++        assert_eq!(px(&img, pitch, 160, 4), [0, 0, 0, 255], "top letterbox bar must be black");
++        assert_eq!(px(&img, pitch, 160, 195), [0, 0, 0, 255], "bottom letterbox bar must be black");
++        assert_eq!(px(&img, pitch, 160, 100), [0, 255, 0, 255], "interior must be green");
++
++        // 2) Letterbox single-pass composite with UI overlay: bars stay pure black, interior blends.
++        list.reset();
++        assert!(super::record_present_composite(
++            host,
++            &list,
++            &base,
++            &over,
++            &rt_lb,
++            fmt,
++            fmt,
++            320,
++            200,
++            super::Blend::Premultiplied,
++        )
++        .is_some());
++        list.close();
++        host.execute(&[&list]);
++        let (pitch, img) = read_pixel(&rt_lb, 320, 200);
++        assert_eq!(px(&img, pitch, 160, 4), [0, 0, 0, 255], "top bar must not receive UI overlay");
++        assert_eq!(px(&img, pitch, 160, 195), [0, 0, 0, 255], "bottom bar must not receive UI overlay");
++        let mid = px(&img, pitch, 160, 100);
++        assert!((120..=136).contains(&mid[0]) && (120..=136).contains(&mid[1]) && mid[2] == 0, "unexpected composite interior: {mid:?}");
++
++        // 3) Pillarbox (400x180, 20:9 -> fitted rect (40, 0, 320, 180)): two-pass scale + UI fallback.
++        let rt_pb = make_tex(
++            400,
++            180,
++            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
++            D3D12_RESOURCE_STATE_RENDER_TARGET,
++        );
++        list.reset();
++        assert!(super::record_present_scale(
++            host,
++            &list,
++            &base,
++            &rt_pb,
++            fmt,
++            fmt,
++            160,
++            90,
++            400,
++            180,
++            super::Blend::Replace,
++        )
++        .is_some());
++        assert!(super::record_present_scale(
++            host,
++            &list,
++            &over,
++            &rt_pb,
++            fmt,
++            fmt,
++            160,
++            90,
++            400,
++            180,
++            super::Blend::Premultiplied,
++        )
++        .is_some());
++        list.close();
++        host.execute(&[&list]);
++        let (pitch, img) = read_pixel(&rt_pb, 400, 180);
++        assert_eq!(px(&img, pitch, 15, 90), [0, 0, 0, 255], "left pillarbox bar must be black");
++        assert_eq!(px(&img, pitch, 385, 90), [0, 0, 0, 255], "right pillarbox bar must be black");
++        let mid = px(&img, pitch, 200, 90);
++        assert!((120..=136).contains(&mid[0]) && (120..=136).contains(&mid[1]) && mid[2] == 0, "unexpected two-pass pillarbox interior: {mid:?}");
 +    }
 +
 +    #[test]

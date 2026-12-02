@@ -77,6 +77,8 @@ class TestMacosPerfPatches(unittest.TestCase):
         self.assertIn("VICTORY_FFX_METALFX", perf_text)
         self.assertIn("VICTORY_PRESENT_SHARP", perf_text)
         self.assertIn("present_fit_rect", perf_text)
+        self.assertIn("present_swap_size", perf_text)
+        self.assertIn("present_scale_and_composite_letterbox_and_pillarbox_gpu", perf_text)
         self.assertIn("force_ffx_upscaler", perf_text)
         self.assertIn("patch_ffx_scale_code", perf_text)
         self.assertIn("ReadbackBuffer", perf_text)
@@ -136,7 +138,8 @@ class TestMacosPerfPatches(unittest.TestCase):
             env["GRAPHICS_V5_HOME"] = str(state)
             env["GRAPHICS_V5_BOTTLES"] = str(bottles)
             env["GRAPHICS_V5_CROSSOVER_APP"] = str(cx_app)
-            env.pop("VICTORY_FPS_LIMIT", None)
+            for k in ("VICTORY_FPS_LIMIT", "GRAPHICS_V5_GPTK_CX_ROOT", "GRAPHICS_V5_USE_STOCK_D3DM", "GRAPHICS_V5_FAST_SERVER"):
+                env.pop(k, None)
 
             # Default profile: unchanged (even if VICTORY_FPS_LIMIT is set in caller env)
             default_call_env = env.copy()

@@ -43,6 +43,7 @@ case "$GPTK_LIB" in /*) ;; *) fail '--gptk-lib deve essere un percorso assoluto.
 case "$OUTPUT" in /*) ;; *) fail '--output deve essere un percorso assoluto.' ;; esac
 
 # Accept either <dir>/external/... or <dir>/redist/lib/external/...
+GPTK_LIB=${GPTK_LIB%/}
 if [ ! -f "$GPTK_LIB/external/libd3dshared.dylib" ] && [ -f "$GPTK_LIB/redist/lib/external/libd3dshared.dylib" ]; then
     GPTK_LIB="$GPTK_LIB/redist/lib"
 fi
