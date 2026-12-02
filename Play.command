@@ -4,27 +4,76 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")" && pwd -P)
 source "$ROOT/scripts/graphics-v5-common.sh"
 BUDGET=70
+CONSOLE=series-s
+RESOLUTION=1920x1080
+RENDER_SCALE=0.5
+METALFX=0
+SHARP=0
+PERF_OPTS_USED=0
 CHECK=0
 MACOS_PERF=0
 FAST_SERVER=${GRAPHICS_V5_FAST_SERVER:-}
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --sharp-30)
+            MACOS_PERF=1; CONSOLE=series-s; RESOLUTION=1920x1080; RENDER_SCALE=0.67; BUDGET=70; METALFX=1; SHARP=0.35; shift ;;
+        --quality-1440p)
+            MACOS_PERF=1; CONSOLE=series-x; RESOLUTION=2560x1440; RENDER_SCALE=0.5; BUDGET=85; METALFX=1; SHARP=0.2; shift ;;
+        --quality-4k)
+            MACOS_PERF=1; CONSOLE=series-x; RESOLUTION=3840x2160; RENDER_SCALE=0.4; BUDGET=85; METALFX=1; SHARP=0.2; shift ;;
+        --console)
+            [ "$#" -ge 2 ] || fail 'Indica series-s o series-x.'
+            CONSOLE=$2; PERF_OPTS_USED=1; shift 2 ;;
+        --resolution)
+            [ "$#" -ge 2 ] || fail 'Indica 1920x1080, 2560x1440 o 3840x2160.'
+            RESOLUTION=$2; PERF_OPTS_USED=1; shift 2 ;;
+        --render-scale)
+            [ "$#" -ge 2 ] || fail 'Indica 0.35, 0.4, 0.5 o 0.67.'
+            RENDER_SCALE=$2; PERF_OPTS_USED=1; shift 2 ;;
         --texture-budget)
-            [ "$#" -ge 2 ] || fail 'Indica 70 o 55.'
+            [ "$#" -ge 2 ] || fail 'Indica 85, 70 o 55.'
             BUDGET=$2; shift 2 ;;
+        --metalfx)
+            [ "$#" -ge 2 ] || fail 'Indica 0 o 1 per --metalfx.'
+            METALFX=$2; PERF_OPTS_USED=1; shift 2 ;;
+        --sharp)
+            [ "$#" -ge 2 ] || fail 'Indica un valore tra 0.0 e 1.0 per --sharp.'
+            SHARP=$2; PERF_OPTS_USED=1; shift 2 ;;
         --fast-server)
             [ "$#" -ge 2 ] && [ -n "$2" ] || fail 'Indica il percorso al wineserver.'
             FAST_SERVER=$2; shift 2 ;;
         --macos-perf) MACOS_PERF=1; shift ;;
         --check) CHECK=1; shift ;;
         --help|-h)
-            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--macos-perf] [--check]\n'
+            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--macos-perf [--sharp-30 | --quality-1440p | --quality-4k] [--console series-s|series-x] [--resolution 1920x1080|2560x1440|3840x2160] [--render-scale 0.35|0.4|0.5|0.67] [--texture-budget 85|70|55] [--metalfx 0|1] [--sharp 0.0..1.0]] [--check]\n'
             exit 0 ;;
         *) fail "Opzione sconosciuta: $1. Usa --help." ;;
     esac
 done
+if [ "$MACOS_PERF" -eq 0 ] && { [ "$PERF_OPTS_USED" -eq 1 ] || [ "$BUDGET" = "85" ]; }; then
+    fail 'Le opzioni --console, --resolution, --render-scale, --metalfx, --sharp e --texture-budget 85 richiedono --macos-perf.'
+fi
 select_runtime_profile "$MACOS_PERF"
-case "$BUDGET" in 70|55) ;; *) fail 'Il budget texture deve essere 70 o 55.' ;; esac
+case "$CONSOLE" in series-s|series-x) ;; *) fail 'La console deve essere series-s o series-x.' ;; esac
+case "$RESOLUTION" in 1920x1080|2560x1440|3840x2160) ;; *) fail 'La risoluzione deve essere 1920x1080, 2560x1440 o 3840x2160.' ;; esac
+if [ "$MACOS_PERF" -eq 1 ]; then
+    case "$BUDGET" in 85|70|55) ;; *) fail 'Il budget texture deve essere 85, 70 o 55.' ;; esac
+else
+    case "$BUDGET" in 70|55) ;; *) fail 'Il budget texture deve essere 70 o 55.' ;; esac
+fi
+case "$RENDER_SCALE" in
+    0.35) RENDER_PCT=35 ;;
+    0.4|0.40) RENDER_SCALE=0.4; RENDER_PCT=40 ;;
+    0.5|0.50) RENDER_SCALE=0.5; RENDER_PCT=50 ;;
+    0.67) RENDER_PCT=67 ;;
+    *) fail 'La scala render deve essere 0.35, 0.4, 0.5 o 0.67.' ;;
+esac
+case "$METALFX" in 0|1) ;; *) fail 'Il valore di --metalfx deve essere 0 o 1.' ;; esac
+SHARP_VALID=$(LC_ALL=C /usr/bin/awk -v s="$SHARP" 'BEGIN {
+    if (s ~ /^([0-9]+(\.[0-9]+)?|\.[0-9]+)$/ && s + 0 >= 0 && s + 0 <= 1) print "1"; else print "0";
+}')
+[ "$SHARP_VALID" = "1" ] || fail 'Il valore di --sharp deve essere un numero tra 0.0 e 1.0.'
+SHARP_ON=$(LC_ALL=C /usr/bin/awk -v s="$SHARP" 'BEGIN { print (s + 0 > 0) ? "1" : "0"; }')
 [ -f "$STATE/settings" ] || fail 'Prima esegui Setup.command.'
 {
     IFS= read -r GAME_DIR
@@ -65,7 +114,24 @@ case "$D3DM_VER" in 3|3.*) D3DM_IS_3=1 ;; esac
 BACKEND_LABEL=${D3DM_VER:-unknown}
 if [ -n "$GPTK_OVERLAY_CX_ROOT" ]; then BACKEND_LABEL="$BACKEND_LABEL (overlay)"; fi
 if [ "$D3DM_IS_3" -eq 1 ]; then BACKEND_LABEL="$BACKEND_LABEL (compat mode)"; fi
-printf 'Graphics V5 | bottle %s | D3DMetal %s | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$BACKEND_LABEL" "$BUDGET"
+METALFX_ACTIVE=0
+if [ "$MACOS_PERF" -eq 1 ] && [ "$METALFX" -eq 1 ]; then
+    if [ "$D3DM_IS_3" -eq 0 ] &&
+       [ -e "$D3DM_ROOT/lib64/apple_gptk/wine/x86_64-windows/nvngx.dll" ] &&
+       [ -e "$D3DM_ROOT/lib64/apple_gptk/wine/x86_64-unix/nvngx.so" ]; then
+        METALFX_ACTIVE=1
+    else
+        printf 'Avviso: MetalFX 4 non disponibile (richiede --macos-perf + D3DMetal 4 + nvngx.dll/nvngx.so): fallback a TAA2U interno.\n' >&2
+    fi
+fi
+if [ "$MACOS_PERF" -eq 1 ]; then
+    if [ "$METALFX_ACTIVE" -eq 1 ]; then UPSCALER_LABEL="MetalFX 4"; else UPSCALER_LABEL="TAA2U"; fi
+    if [ "$SHARP_ON" -eq 1 ]; then SHARP_LABEL=" | RCAS $SHARP"; else SHARP_LABEL=""; fi
+    printf 'Graphics V5 (--macos-perf | %s) | bottle %s | D3DMetal %s | %s | render %s%% | %s%s | texture %s%%\n' \
+        "$CONSOLE" "$BOTTLE" "$BACKEND_LABEL" "$RESOLUTION" "$RENDER_PCT" "$UPSCALER_LABEL" "$SHARP_LABEL" "$BUDGET"
+else
+    printf 'Graphics V5 | bottle %s | D3DMetal %s | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$BACKEND_LABEL" "$BUDGET"
+fi
 [ "$CHECK" -eq 0 ] || exit 0
 
 umask 077
@@ -83,10 +149,19 @@ for key in ${!VICTORY_@}; do unset "$key"; done
 unset D3DM_ENABLE_METALFX
 export CX_ROOT CX_BOTTLE_PATH="$BOTTLES" WINEPREFIX="$BOTTLES/$BOTTLE"
 export ROSETTA_ADVERTISE_AVX=1 RUST_MIN_STACK=8388608 WINEDEBUG=-all
-export WINEDLLOVERRIDES='mscoree,mshtml=;winedbg.exe=d;d3d12,d3d12core,dxgi=b;dxcompiler,dxil=n,b'
+if [ "$METALFX_ACTIVE" -eq 1 ]; then
+    export WINEDLLOVERRIDES='mscoree,mshtml=;winedbg.exe=d;d3d12,d3d12core,dxgi,nvngx=b;dxcompiler,dxil=n,b'
+else
+    export WINEDLLOVERRIDES='mscoree,mshtml=;winedbg.exe=d;d3d12,d3d12core,dxgi=b;dxcompiler,dxil=n,b'
+fi
 export VICTORY_GAME_DIR="Z:$GAME_DIR" VICTORY_CACHE_DIR="Z:$STATE/cache" VICTORY_DATA_DIR="Z:$STATE/data"
-export VICTORY_CONSOLE=series-s VICTORY_RESOLUTION=1920x1080 VICTORY_DISPLAY_MODE=1920x1080
-export VICTORY_RENDER_SCALE=0.5 VICTORY_TEXTURE_ROOM_PERCENT="$BUDGET" VICTORY_OWN_UPSCALER=1
+export VICTORY_CONSOLE="$CONSOLE" VICTORY_RESOLUTION="$RESOLUTION" VICTORY_DISPLAY_MODE="$RESOLUTION"
+export VICTORY_RENDER_SCALE="$RENDER_SCALE" VICTORY_TEXTURE_ROOM_PERCENT="$BUDGET"
+if [ "$METALFX_ACTIVE" -eq 1 ]; then
+    export VICTORY_OWN_UPSCALER=0 VICTORY_FFX_METALFX=1
+else
+    export VICTORY_OWN_UPSCALER=1
+fi
 export VICTORY_ALIAS=1 VICTORY_ALIAS_POOL=1 VICTORY_ALIAS_TILES=1 VICTORY_WAVE_PAIRS=1
 export VICTORY_PER_VERTEX_SOLVED=0 VICTORY_LAND_ECHO=0
 if [ "$D3DM_IS_3" -eq 1 ]; then
@@ -96,19 +171,24 @@ else
     export D3DM_MTL4=1 VICTORY_MAC_PRIMITIVE_VARYINGS=1
 fi
 export VICTORY_AMBIENT=1 VICTORY_AUDIO_DOWNMIX=1 VICTORY_INDIRECT_BATCH=1 VICTORY_MAP_THREADS=8
-export VICTORY_JOIN_COPIES=1 VICTORY_PIPELINE_BOOK=0 VICTORY_LOG=info
+export VICTORY_PIPELINE_BOOK=0 VICTORY_LOG=info
 if [ "$MACOS_PERF" -eq 1 ]; then
     export VICTORY_WAIT_RESIDENT=0 VICTORY_TEXTURE_NO_WAIT=1 VICTORY_WIDE_SPIN=150
     export VICTORY_INDIRECT_BATCH=2 VICTORY_LIST_FAST=1 VICTORY_PIPELINE_EVERY_DRAW=0
     export VICTORY_THIN=1 VICTORY_THIN_MAC=1 VICTORY_THIN_THREADS=10
     export VICTORY_LATE_WAIT_LISTS=1024 VICTORY_HEAP_SYNC_EARLY=0 VICTORY_EARLY_TEXTURES_MS=6
     export VICTORY_ALIAS_HOLES=1 VICTORY_RELAY=1 VICTORY_RDNA_FLOAT=15
+    if [ "$SHARP_ON" -eq 1 ]; then
+        export VICTORY_PRESENT_SHARP="$SHARP"
+    fi
     if [ -n "$OPT_FPS_LIMIT" ]; then
         case "$OPT_FPS_LIMIT" in
             *[!0-9]*) fail 'VICTORY_FPS_LIMIT deve essere un numero intero (0 = sbloccato).' ;;
         esac
         export VICTORY_FPS_LIMIT="$OPT_FPS_LIMIT"
     fi
+else
+    export VICTORY_JOIN_COPIES=1
 fi
 
 # The detected backend and the flags selected for it, in the session log. Version 3 selects the compatibility
@@ -188,6 +268,8 @@ fi
 cd "$BIN"
 if [ -n "$GPTK_OVERLAY_CX_ROOT" ]; then
     export CX_ENV="CX_ROOT=\"$GPTK_OVERLAY_CX_ROOT\" CX_APPLEGPTK_LIBD3DSHARED_PATH=\"$GPTK_OVERLAY_CX_ROOT/lib64/apple_gptk/external/libd3dshared.dylib\""
+else
+    unset CX_ENV
 fi
 /usr/bin/caffeinate -dim "$WINE" --bottle "$BOTTLE" --no-update --cx-app \
-    "Z:$BIN/victory.exe" run "Z:$GAME_DIR/game_scarlett_master.exe" --console series-s --execute >> "$log" 2>&1
+    "Z:$BIN/victory.exe" run "Z:$GAME_DIR/game_scarlett_master.exe" --console "$CONSOLE" --execute >> "$log" 2>&1

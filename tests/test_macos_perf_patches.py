@@ -69,8 +69,18 @@ class TestMacosPerfPatches(unittest.TestCase):
         self.assertIn("+++ b/crates/victory-gpu/src/pipeline/make.rs", perf_text)
         self.assertIn("+++ b/crates/victory-gpu/src/pipeline/library.rs", perf_text)
         self.assertIn("+++ b/crates/victory-gpu/src/texback.rs", perf_text)
+        self.assertIn("+++ b/crates/victory-gpu/src/ffx/metalfx.rs", perf_text)
+        self.assertIn("+++ b/crates/victory-game/src/output.rs", perf_text)
+        self.assertIn("+++ b/apps/victory/src/run.rs", perf_text)
         self.assertIn("VICTORY_PIPELINE_WORLD_WORKERS", perf_text)
         self.assertIn("VICTORY_INDIRECT_CARD_BUDGET", perf_text)
+        self.assertIn("VICTORY_FFX_METALFX", perf_text)
+        self.assertIn("VICTORY_PRESENT_SHARP", perf_text)
+        self.assertIn("present_fit_rect", perf_text)
+        self.assertIn("present_swap_size", perf_text)
+        self.assertIn("present_scale_and_composite_letterbox_and_pillarbox_gpu", perf_text)
+        self.assertIn("force_ffx_upscaler", perf_text)
+        self.assertIn("patch_ffx_scale_code", perf_text)
         self.assertIn("ReadbackBuffer", perf_text)
         self.assertIn("+++ b/crates/victory-shader/src/emit/lower.rs", perf_text)
         self.assertIn("+++ b/crates/victory-shader/src/emit/intersect.rs", perf_text)
@@ -128,7 +138,8 @@ class TestMacosPerfPatches(unittest.TestCase):
             env["GRAPHICS_V5_HOME"] = str(state)
             env["GRAPHICS_V5_BOTTLES"] = str(bottles)
             env["GRAPHICS_V5_CROSSOVER_APP"] = str(cx_app)
-            env.pop("VICTORY_FPS_LIMIT", None)
+            for k in ("VICTORY_FPS_LIMIT", "GRAPHICS_V5_GPTK_CX_ROOT", "GRAPHICS_V5_USE_STOCK_D3DM", "GRAPHICS_V5_FAST_SERVER"):
+                env.pop(k, None)
 
             # Default profile: unchanged (even if VICTORY_FPS_LIMIT is set in caller env)
             default_call_env = env.copy()
@@ -193,6 +204,126 @@ class TestMacosPerfPatches(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
             self.assertIn("VICTORY_FPS_LIMIT=0\n", env_dump.read_text(encoding="utf-8"))
+
+            # Baseline rejects Wave 11 opt-in flags without --macos-perf
+            for bad_args in (
+                ["--console", "series-x", "--check"],
+                ["--metalfx", "1", "--check"],
+                ["--sharp", "0.2", "--check"],
+                ["--texture-budget", "85", "--check"],
+                ["--macos-perf", "--sharp", "1.5", "--check"],
+                ["--macos-perf", "--sharp", "NaN", "--check"],
+            ):
+                res = subprocess.run(
+                    ["bash", str(PLAY_COMMAND), *bad_args],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(res.returncode, 0, f"expected failure for {bad_args}")
+
+            # --quality-1440p without GPTK 4 nvngx bridge falls back cleanly to TAA2U, keeps RCAS
+            res = subprocess.run(
+                ["bash", str(PLAY_COMMAND), "--quality-1440p"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
+            self.assertIn("fallback a TAA2U", res.stderr)
+            fallback_env = env_dump.read_text(encoding="utf-8")
+            self.assertIn(f"VICTORY_CACHE_DIR=Z:{perf_state}/cache\n", fallback_env)
+            self.assertIn("VICTORY_CONSOLE=series-x\n", fallback_env)
+            self.assertIn("VICTORY_RESOLUTION=2560x1440\n", fallback_env)
+            self.assertIn("VICTORY_RENDER_SCALE=0.5\n", fallback_env)
+            self.assertIn("VICTORY_TEXTURE_ROOM_PERCENT=85\n", fallback_env)
+            self.assertIn("VICTORY_OWN_UPSCALER=1\n", fallback_env)
+            self.assertIn("VICTORY_PRESENT_SHARP=0.2\n", fallback_env)
+            self.assertNotIn("VICTORY_FFX_METALFX=", fallback_env)
+            self.assertNotIn("nvngx=b", fallback_env)
+
+            # With GPTK 4 overlay + nvngx.dll/nvngx.so bridge: MetalFX 4 activates for presets
+            overlay = root / "cxroot-gptk4"
+            ext = overlay / "lib64" / "apple_gptk" / "external"
+            ext.mkdir(parents=True)
+            (ext / "libd3dshared.dylib").write_bytes(b"gptk4")
+            plist = ext / "D3DMetal.framework" / "Resources" / "Info.plist"
+            plist.parent.mkdir(parents=True)
+            plist.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<plist version="1.0"><dict>\n'
+                "  <key>CFBundleShortVersionString</key><string>4.0b3</string>\n"
+                "</dict></plist>\n",
+                encoding="utf-8",
+            )
+            win_dir = overlay / "lib64" / "apple_gptk" / "wine" / "x86_64-windows"
+            unix_dir = overlay / "lib64" / "apple_gptk" / "wine" / "x86_64-unix"
+            win_dir.mkdir(parents=True)
+            unix_dir.mkdir(parents=True)
+            (win_dir / "nvngx.dll").write_bytes(b"stub")
+            (unix_dir / "nvngx.so").write_bytes(b"stub")
+
+            mfx_env = env.copy()
+            mfx_env["GRAPHICS_V5_GPTK_CX_ROOT"] = str(overlay)
+
+            res = subprocess.run(
+                ["bash", str(PLAY_COMMAND), "--quality-1440p"],
+                env=mfx_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
+            self.assertIn("MetalFX 4 | RCAS 0.2", res.stdout)
+            q1440 = env_dump.read_text(encoding="utf-8")
+            self.assertIn("VICTORY_OWN_UPSCALER=0\n", q1440)
+            self.assertIn("VICTORY_FFX_METALFX=1\n", q1440)
+            self.assertIn("VICTORY_PRESENT_SHARP=0.2\n", q1440)
+            self.assertIn("d3d12,d3d12core,dxgi,nvngx=b", q1440)
+
+            # --quality-4k defaults to render-scale 0.4 and allows --render-scale 0.5 override
+            res = subprocess.run(
+                ["bash", str(PLAY_COMMAND), "--quality-4k"],
+                env=mfx_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
+            q4k = env_dump.read_text(encoding="utf-8")
+            self.assertIn("VICTORY_RESOLUTION=3840x2160\n", q4k)
+            self.assertIn("VICTORY_RENDER_SCALE=0.4\n", q4k)
+            self.assertIn("VICTORY_FFX_METALFX=1\n", q4k)
+
+            res = subprocess.run(
+                ["bash", str(PLAY_COMMAND), "--quality-4k", "--render-scale", "0.5", "--sharp", "0"],
+                env=mfx_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
+            q4k_ov = env_dump.read_text(encoding="utf-8")
+            self.assertIn("VICTORY_RENDER_SCALE=0.5\n", q4k_ov)
+            self.assertNotIn("VICTORY_PRESENT_SHARP=", q4k_ov)
+
+            # --sharp-30 preset
+            res = subprocess.run(
+                ["bash", str(PLAY_COMMAND), "--sharp-30"],
+                env=mfx_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
+            s30 = env_dump.read_text(encoding="utf-8")
+            self.assertIn("VICTORY_CONSOLE=series-s\n", s30)
+            self.assertIn("VICTORY_RESOLUTION=1920x1080\n", s30)
+            self.assertIn("VICTORY_RENDER_SCALE=0.67\n", s30)
+            self.assertIn("VICTORY_PRESENT_SHARP=0.35\n", s30)
+            self.assertIn("VICTORY_FFX_METALFX=1\n", s30)
 
 
 if __name__ == "__main__":

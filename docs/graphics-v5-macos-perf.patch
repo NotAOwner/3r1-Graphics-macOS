@@ -10,6 +10,426 @@ index 4e21b69..aec66d7 100644
  
  # The development build: release code generation plus the `diagnostics`
  # feature (`cargo build --profile diag -p victory --features diagnostics`),
+diff --git a/apps/victory/src/run.rs b/apps/victory/src/run.rs
+index f9e97ca..c55e096 100644
+--- a/apps/victory/src/run.rs
++++ b/apps/victory/src/run.rs
+@@ -23,6 +23,54 @@ fn check_cpu_features_with(has_avx2: bool, skip_env: Option<&str>) -> Result<()>
+     );
+ }
+ 
++#[cfg(any(windows, test))]
++#[derive(Debug, PartialEq)]
++struct UpscalerPlan {
++    own_upscaler: bool,
++    force_ffx: bool,
++    ffx_render_scale: Option<f32>,
++    metalfx_fallback: bool,
++}
++
++#[cfg(any(windows, test))]
++fn resolve_upscaler_plan(
++    render_scale: Option<f32>,
++    ffx_scale_spec: Option<&str>,
++    own_upscaler_env: bool,
++    force_ffx_env: bool,
++    ffx_host_enabled: bool,
++    metalfx_requested: bool,
++) -> UpscalerPlan {
++    let ffx_scale_has_custom_rva = ffx_scale_spec.is_some_and(|s| s.contains(','));
++    let ffx_scale_env = if ffx_scale_has_custom_rva {
++        None
++    } else {
++        ffx_scale_spec
++            .and_then(|s| s.trim().parse::<f32>().ok().filter(|v| (0.2..=1.0).contains(v)))
++    };
++    // If MetalFX 4 was requested (`VICTORY_FFX_METALFX=1`) but could not activate
++    // (D3DMetal 3.x / `D3DM_MTL4=0` / missing `nvngx.dll` / non-Darwin) and no
++    // other host FFX backend is active, fall back cleanly to the title's own TAA2U
++    // instead of letting Series S load Xbox console `amd_fidelityfx_upscaler_xbox.dll`.
++    let metalfx_fallback =
++        !own_upscaler_env && !force_ffx_env && metalfx_requested && !ffx_host_enabled;
++    let own_upscaler = own_upscaler_env || metalfx_fallback;
++    let force_ffx = !own_upscaler && (ffx_host_enabled || force_ffx_env);
++    // Only derive FFX render scale from `VICTORY_RENDER_SCALE` when host/forced FFX
++    // is actually active, and never clobber `VICTORY_FFX_SCALE=<scale>,<rva>`.
++    let ffx_render_scale = if ffx_scale_has_custom_rva {
++        None
++    } else {
++        ffx_scale_env.or_else(|| force_ffx.then_some(render_scale).flatten())
++    };
++    UpscalerPlan {
++        own_upscaler,
++        force_ffx,
++        ffx_render_scale,
++        metalfx_fallback,
++    }
++}
++
+ /// Pre-flight check before executing title code: Xbox Series binaries are
+ /// compiled for Zen 2 and require AVX2.
+ #[cfg(windows)]
+@@ -120,8 +168,24 @@ pub fn run(
+     let render_scale = std::env::var("VICTORY_RENDER_SCALE").ok().and_then(|v| {
+         v.trim().parse::<f32>().ok().filter(|s| (0.2..=1.0).contains(s))
+     });
+-    let own_upscaler = std::env::var_os("VICTORY_OWN_UPSCALER").is_some_and(|v| v != "0");
+-    if resolution.is_some() || render_scale.is_some() || own_upscaler {
++    // `VICTORY_FFX_SCALE=0.35`: FidelityFX internal render scale (defaults to
++    // `VICTORY_RENDER_SCALE` when host/forced FFX is active so Series X 4K
++    // renders below 4K without overflowing its memory plan).
++    let ffx_scale_spec = std::env::var("VICTORY_FFX_SCALE").ok();
++    let plan = resolve_upscaler_plan(
++        render_scale,
++        ffx_scale_spec.as_deref(),
++        std::env::var_os("VICTORY_OWN_UPSCALER").is_some_and(|v| v != "0"),
++        std::env::var_os("VICTORY_FORCE_FFX").is_some_and(|v| v != "0"),
++        victory_gpu::ffx::enabled(),
++        victory_gpu::ffx::metalfx_requested(),
++    );
++    if resolution.is_some()
++        || render_scale.is_some()
++        || plan.ffx_render_scale.is_some()
++        || plan.own_upscaler
++        || plan.force_ffx
++    {
+         let base = image.base();
+         let size = image.info().size_of_image as usize;
+         // SAFETY: the image is mapped for `size` bytes; the patches rewrite it
+@@ -146,10 +210,23 @@ pub fn run(
+                 let changed = unsafe { victory_game::output::render_scale(base as *mut u8, size, scale) };
+                 println!("render scale   {changed}/2 patches applied: the title's upscaler at {scale}");
+             }
+-            if own_upscaler {
++            if let Some(scale) = plan.ffx_render_scale {
++                // SAFETY: as above.
++                let changed = unsafe { victory_game::output::ffx_scale(base as *mut u8, size, scale) };
++                println!("ffx scale      FidelityFX render scale at {scale} ({changed} patch)");
++            }
++            if plan.own_upscaler {
+                 // SAFETY: as above.
+                 let changed = unsafe { victory_game::output::force_own_upscaler(base as *mut u8, size) };
+-                println!("upscaler       own temporal upscaler forced ({changed} patch)");
++                if plan.metalfx_fallback {
++                    println!("upscaler       MetalFX unavailable; own temporal upscaler forced ({changed} patch)");
++                } else {
++                    println!("upscaler       own temporal upscaler forced ({changed} patch)");
++                }
++            } else if plan.force_ffx {
++                // SAFETY: as above.
++                let changed = unsafe { victory_game::output::force_ffx_upscaler(base as *mut u8, size) };
++                println!("upscaler       FidelityFX upscaler forced ({changed} patch)");
+             }
+         } else {
+             eprintln!("resolution     the image could not be made writable; no patch");
+@@ -375,21 +452,18 @@ fn upscaler_override(image: &victory_loader::LoadedImage) {
+     eprintln!("VIctory: upscaler picker at title+{rva:#x} returns {kind} ({calls} direct calls)");
+ }
+ 
+-/// Debugging aid: `VICTORY_FFX_SCALE=<scale>[,<hex rva>]` sets the render
+-/// scale of the title's FidelityFX path (0.5: 1080p for a 4K output, 0.6667:
+-/// 1440p). The rva is the method that picks the scale (1.0.2.1: 28EF680, the
+-/// default); it takes 2/3 on Series S and 1.0 on Series X, so Series X with
+-/// FidelityFX forced on renders at full 4K, which overflows its memory plan.
+-/// Both of its scale loads (`vmovss xmm0, [rip+d]`) are pointed at our
+-/// constant, kept in the padding after the method; with other code there,
+-/// nothing is patched.
++/// Debugging aid: `VICTORY_FFX_SCALE=<scale>,<hex rva>` patches a non-default
++/// RVA for the FidelityFX scale method (the default RVA `0x28EF680` is now
++/// handled in release builds via `victory_game::output::ffx_scale`).
+ #[cfg(all(windows, feature = "diagnostics"))]
+ fn ffx_scale(image: &victory_loader::LoadedImage) {
+     use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
+     let Ok(spec) = std::env::var("VICTORY_FFX_SCALE") else {
+         return;
+     };
+-    let (scale, rva) = spec.split_once(',').unwrap_or((&spec, "28EF680"));
++    let Some((scale, rva)) = spec.split_once(',') else {
++        return;
++    };
+     let scale = scale
+         .trim()
+         .parse::<f32>()
+@@ -397,10 +471,11 @@ fn ffx_scale(image: &victory_loader::LoadedImage) {
+         .filter(|s| *s > 0.0 && *s <= 1.0);
+     let rva = usize::from_str_radix(rva.trim().trim_start_matches("0x"), 16).ok();
+     let (Some(scale), Some(rva)) = (scale, rva) else {
+-        eprintln!("VIctory: VICTORY_FFX_SCALE={spec}: expected <scale in (0, 1]>[,<hex rva>]");
++        eprintln!("VIctory: VICTORY_FFX_SCALE={spec}: expected <scale in (0, 1]>,<hex rva>");
+         return;
+     };
+-    if rva + FFX_SCALE_SPAN > image.info().size_of_image as usize {
++    let span = victory_game::output::FFX_SCALE_SPAN;
++    if rva + span > image.info().size_of_image as usize {
+         eprintln!("VIctory: VICTORY_FFX_SCALE: title+{rva:#x} is outside the image");
+         return;
+     }
+@@ -409,9 +484,12 @@ fn ffx_scale(image: &victory_loader::LoadedImage) {
+     // SAFETY: the method's first bytes and its padding, inside the mapped
+     // image (checked above); no title code runs yet.
+     let patched = unsafe {
+-        VirtualProtect(at.cast(), FFX_SCALE_SPAN, PAGE_EXECUTE_READWRITE, &mut old);
+-        let patched = patch_ffx_scale(std::slice::from_raw_parts_mut(at, FFX_SCALE_SPAN), scale);
+-        VirtualProtect(at.cast(), FFX_SCALE_SPAN, old, &mut old);
++        VirtualProtect(at.cast(), span, PAGE_EXECUTE_READWRITE, &mut old);
++        let patched = victory_game::output::patch_ffx_scale_code(
++            std::slice::from_raw_parts_mut(at, span),
++            scale,
++        );
++        VirtualProtect(at.cast(), span, old, &mut old);
+         patched
+     };
+     if patched {
+@@ -423,32 +501,6 @@ fn ffx_scale(image: &victory_loader::LoadedImage) {
+     }
+ }
+ 
+-/// The bytes of the scale method `patch_ffx_scale` reads and writes.
+-#[cfg(all(windows, feature = "diagnostics"))]
+-const FFX_SCALE_SPAN: usize = 0x68;
+-
+-/// Points both scale loads of the method `code` starts with
+-/// (`vmovss xmm0, [rip+d]` at +0x28 and +0x32) at `scale`, written into the
+-/// method's padding at +0x64. False, with nothing written, for other code.
+-#[cfg(all(windows, feature = "diagnostics"))]
+-fn patch_ffx_scale(code: &mut [u8], scale: f32) -> bool {
+-    const LOADS: [usize; 2] = [0x28, 0x32];
+-    const SLOT: usize = 0x64;
+-    const VMOVSS_RIP: [u8; 4] = [0xC5, 0xFA, 0x10, 0x05];
+-    if code.len() < FFX_SCALE_SPAN
+-        || LOADS.iter().any(|&l| code[l..l + 4] != VMOVSS_RIP)
+-        || code[SLOT..SLOT + 4] != [0xCC; 4]
+-    {
+-        return false;
+-    }
+-    code[SLOT..SLOT + 4].copy_from_slice(&scale.to_le_bytes());
+-    for l in LOADS {
+-        let disp = (SLOT - (l + 8)) as i32;
+-        code[l + 4..l + 8].copy_from_slice(&disp.to_le_bytes());
+-    }
+-    true
+-}
+-
+ /// Debugging aid: `VICTORY_WATCH=<rva>,...` (hex) logs the u32 at each
+ /// title+rva whenever it changes, polled every 5 ms (an engine's state, say).
+ #[cfg(all(windows, feature = "diagnostics"))]
+@@ -752,6 +804,94 @@ mod cpu_check_tests {
+     }
+ }
+ 
++#[cfg(test)]
++mod upscaler_plan_tests {
++    use super::{UpscalerPlan, resolve_upscaler_plan};
++
++    #[test]
++    fn metalfx_active_forces_ffx_and_inherits_render_scale() {
++        assert_eq!(
++            resolve_upscaler_plan(Some(0.67), None, false, false, true, true),
++            UpscalerPlan {
++                own_upscaler: false,
++                force_ffx: true,
++                ffx_render_scale: Some(0.67),
++                metalfx_fallback: false,
++            }
++        );
++        assert_eq!(
++            resolve_upscaler_plan(Some(0.35), None, false, false, true, true),
++            UpscalerPlan {
++                own_upscaler: false,
++                force_ffx: true,
++                ffx_render_scale: Some(0.35),
++                metalfx_fallback: false,
++            }
++        );
++    }
++
++    #[test]
++    fn metalfx_unavailable_falls_back_to_own_upscaler_without_patching_ffx_scale() {
++        // Reproduces Series S D3DMetal 3.x / missing nvngx.dll fallback:
++        // must force TAA2U and never patch Xbox console FSR4's 1280x720 scale.
++        assert_eq!(
++            resolve_upscaler_plan(Some(0.67), None, false, false, false, true),
++            UpscalerPlan {
++                own_upscaler: true,
++                force_ffx: false,
++                ffx_render_scale: None,
++                metalfx_fallback: true,
++            }
++        );
++    }
++
++    #[test]
++    fn custom_rva_ffx_scale_does_not_clobber_default_rva_with_render_scale() {
++        assert_eq!(
++            resolve_upscaler_plan(Some(0.5), Some("0.35,0x28ef680"), false, false, true, true),
++            UpscalerPlan {
++                own_upscaler: false,
++                force_ffx: true,
++                ffx_render_scale: None,
++                metalfx_fallback: false,
++            }
++        );
++    }
++
++    #[test]
++    fn explicit_ffx_scale_overrides_render_scale_and_own_upscaler_wins() {
++        assert_eq!(
++            resolve_upscaler_plan(Some(0.5), Some("0.4"), false, false, true, true),
++            UpscalerPlan {
++                own_upscaler: false,
++                force_ffx: true,
++                ffx_render_scale: Some(0.4),
++                metalfx_fallback: false,
++            }
++        );
++        assert_eq!(
++            resolve_upscaler_plan(Some(0.5), None, true, false, true, true),
++            UpscalerPlan {
++                own_upscaler: true,
++                force_ffx: false,
++                ffx_render_scale: None,
++                metalfx_fallback: false,
++            }
++        );
++        // Without host FFX or explicit VICTORY_FORCE_FFX, render_scale does not
++        // patch FFX scale onto console FSR4.
++        assert_eq!(
++            resolve_upscaler_plan(Some(0.67), None, false, false, false, false),
++            UpscalerPlan {
++                own_upscaler: false,
++                force_ffx: false,
++                ffx_render_scale: None,
++                metalfx_fallback: false,
++            }
++        );
++    }
++}
++
+ #[cfg(not(windows))]
+ pub fn run(_: &Path, _: Unimplemented, _: bool, _: bool, _: Console) -> Result<()> {
+     anyhow::bail!("running titles requires Windows")
+diff --git a/crates/victory-game/src/output.rs b/crates/victory-game/src/output.rs
+index 0eeb0b0..628992b 100644
+--- a/crates/victory-game/src/output.rs
++++ b/crates/victory-game/src/output.rs
+@@ -112,6 +112,73 @@ pub unsafe fn force_own_upscaler(base: *mut u8, size: usize) -> bool {
+     unsafe { replace(base, size, 0x7e9426, &[0x0f, 0x45, 0xc1], &[0x0f, 0x1f, 0x00]) }
+ }
+ 
++/// Makes the title's upscaler picker choose FidelityFX (type 7) on both
++/// Series S and Series X (where Series X would otherwise pick type 6).
++/// Keeps the picker's lazy initialisation path intact; byte-checked so
++/// another build is left unchanged.
++///
++/// # Safety
++/// As [`render_scale`].
++pub unsafe fn force_ffx_upscaler(base: *mut u8, size: usize) -> bool {
++    // mov eax, 6; cmovne eax, ecx -> mov eax, 7; nop3.
++    unsafe {
++        replace(
++            base,
++            size,
++            0x7e9421,
++            &[0xb8, 0x06, 0x00, 0x00, 0x00, 0x0f, 0x45, 0xc1],
++            &[0xb8, 0x07, 0x00, 0x00, 0x00, 0x0f, 0x1f, 0x00],
++        )
++    }
++}
++
++/// Bytes of the FidelityFX scale method (`0x28ef680`) read and written by
++/// [`ffx_scale`] / [`patch_ffx_scale_code`].
++pub const FFX_SCALE_RVA: usize = 0x28ef680;
++pub const FFX_SCALE_SPAN: usize = 0x68;
++
++/// Sets the render scale of the title's FidelityFX path (`0x28ef680`, where
++/// Series S takes 2/3 and Series X takes 1.0, overflowing Series X's memory
++/// plan when forced to FFX). Byte checked; another build is left unchanged.
++///
++/// # Safety
++/// As [`render_scale`].
++pub unsafe fn ffx_scale(base: *mut u8, size: usize, scale: f32) -> bool {
++    if !scale.is_finite() || scale <= 0.0 || scale > 1.0 {
++        return false;
++    }
++    if base.is_null() || FFX_SCALE_RVA.checked_add(FFX_SCALE_SPAN).is_none_or(|end| end > size) {
++        return false;
++    }
++    // SAFETY: `FFX_SCALE_RVA..+FFX_SCALE_SPAN` lies inside the writable image.
++    let code = unsafe { std::slice::from_raw_parts_mut(base.add(FFX_SCALE_RVA), FFX_SCALE_SPAN) };
++    patch_ffx_scale_code(code, scale)
++}
++
++/// Points both scale loads of the FidelityFX scale method (`vmovss xmm0, [rip+d]`
++/// at +0x28 and +0x32) at `scale`, written into the method's `int3` padding at
++/// +0x64. Returns `false`, with nothing written, for other code or invalid scales.
++pub fn patch_ffx_scale_code(code: &mut [u8], scale: f32) -> bool {
++    const LOADS: [usize; 2] = [0x28, 0x32];
++    const SLOT: usize = 0x64;
++    const VMOVSS_RIP: [u8; 4] = [0xC5, 0xFA, 0x10, 0x05];
++    if !scale.is_finite()
++        || scale <= 0.0
++        || scale > 1.0
++        || code.len() < FFX_SCALE_SPAN
++        || LOADS.iter().any(|&l| code[l..l + 4] != VMOVSS_RIP)
++        || code[SLOT..SLOT + 4] != [0xCC; 4]
++    {
++        return false;
++    }
++    code[SLOT..SLOT + 4].copy_from_slice(&scale.to_le_bytes());
++    for l in LOADS {
++        let disp = (SLOT - (l + 8)) as i32;
++        code[l + 4..l + 8].copy_from_slice(&disp.to_le_bytes());
++    }
++    true
++}
++
+ /// The `int3` of the title's pool-offset self-check, as an absolute address,
+ /// or `None` if this build does not have it.
+ ///
+@@ -231,4 +298,43 @@ mod tests {
+         // SAFETY: the buffer is that long.
+         assert_eq!(unsafe { assert_site(image.as_ptr() as usize, image.len()) }, None);
+     }
++
++    #[test]
++    fn force_ffx_upscaler_patches_and_rejects_mismatch() {
++        let mut image = vec![0x90u8; 0x7e9430];
++        let orig = [0xb8, 0x06, 0x00, 0x00, 0x00, 0x0f, 0x45, 0xc1];
++        image[0x7e9421..0x7e9429].copy_from_slice(&orig);
++        // SAFETY: buffer covers RVA.
++        assert!(unsafe { force_ffx_upscaler(image.as_mut_ptr(), image.len()) });
++        assert_eq!(
++            &image[0x7e9421..0x7e9429],
++            &[0xb8, 0x07, 0x00, 0x00, 0x00, 0x0f, 0x1f, 0x00]
++        );
++        // Second call sees patched bytes and refuses without corrupting them.
++        assert!(!unsafe { force_ffx_upscaler(image.as_mut_ptr(), image.len()) });
++        // Too-small image fails cleanly.
++        let mut small = vec![0u8; 16];
++        assert!(!unsafe { force_ffx_upscaler(small.as_mut_ptr(), small.len()) });
++    }
++
++    #[test]
++    fn patch_ffx_scale_code_updates_both_rip_loads_and_validates_inputs() {
++        let mut code = vec![0x90u8; FFX_SCALE_SPAN];
++        code[0x28..0x2c].copy_from_slice(&[0xC5, 0xFA, 0x10, 0x05]);
++        code[0x32..0x36].copy_from_slice(&[0xC5, 0xFA, 0x10, 0x05]);
++        code[0x64..0x68].copy_from_slice(&[0xCC; 4]);
++        // Invalid scales leave code untouched.
++        assert!(!patch_ffx_scale_code(&mut code, 0.0));
++        assert!(!patch_ffx_scale_code(&mut code, -0.5));
++        assert!(!patch_ffx_scale_code(&mut code, 1.5));
++        assert!(!patch_ffx_scale_code(&mut code, f32::NAN));
++        assert_eq!(&code[0x64..0x68], &[0xCC; 4]);
++        // Valid scale patches both RIP-relative displacements to point at +0x64.
++        assert!(patch_ffx_scale_code(&mut code, 0.35));
++        assert_eq!(f32::from_le_bytes(code[0x64..0x68].try_into().unwrap()), 0.35);
++        assert_eq!(i32::from_le_bytes(code[0x2c..0x30].try_into().unwrap()), 0x64 - 0x30);
++        assert_eq!(i32::from_le_bytes(code[0x36..0x3a].try_into().unwrap()), 0x64 - 0x3a);
++        // Re-patching fails because +0x64 is no longer int3 padding.
++        assert!(!patch_ffx_scale_code(&mut code, 0.5));
++    }
+ }
 diff --git a/crates/victory-gpu/src/ambient.rs b/crates/victory-gpu/src/ambient.rs
 index b7d6b27..7f33e83 100644
 --- a/crates/victory-gpu/src/ambient.rs
@@ -5318,18 +5738,2126 @@ index b8c748a..be14f04 100644
              if tracing::enabled!(tracing::Level::DEBUG)
                  && let Some(t) = crate::resource::host_resource(*resource as This)
 diff --git a/crates/victory-gpu/src/ffx.rs b/crates/victory-gpu/src/ffx.rs
-index 07eadd6..2619adf 100644
+index 07eadd6..f40d573 100644
 --- a/crates/victory-gpu/src/ffx.rs
 +++ b/crates/victory-gpu/src/ffx.rs
-@@ -558,6 +558,8 @@ pub extern "C" fn ffxDispatch(context: *mut *mut c_void, desc: *const Header) ->
-     if d.resources[0].resource.is_null() || d.resources[OUTPUT].resource.is_null() {
+@@ -1,28 +1,27 @@
+-//! The title's FidelityFX upscaler calls answered by AMD's PC FidelityFX
+-//! loader for D3D12, `amd_fidelityfx_loader_dx12.dll` from the public
+-//! FidelityFX SDK (2.x, `Kits/FidelityFX/signedbin`), in the folder
+-//! `VICTORY_FFX_DIR` names.
++//! The title's FidelityFX upscaler calls answered by:
++//! - `VICTORY_FFX_SIMPLE=1`: bilinear scale of the colour input ([`simple`]),
++//! - `VICTORY_FFX_METALFX=1`: native Apple MetalFX 4 Temporal via GPTK 4's
++//!   `nvngx.dll` Wine bridge ([`metalfx`]), or
++//! - `VICTORY_FFX_DIR` / `VICTORY_FSR_DLL`: AMD's PC FidelityFX D3D12 loader/DLL.
+ //!
+-//! The console's FidelityFX API has the PC API's structure layouts. Its
+-//! upscaler DLL only carries the fixed 1920x1080 Quality tables: a Series X
+-//! configuration made to pick it (3840x2160 output) gets "maxUpscaleSize
+-//! must be 1920x1080" and the title stops. Here the title's descriptions go
+-//! to the PC loader with the console objects swapped for the host's: the
+-//! console backend description for the DX12 one on the host device, the
+-//! command list for the host list behind the title's, and every texture for
+-//! its host copy, moved to the state the upscaler reads (inputs) or writes
+-//! (output) on entry. The PC upscaler leaves them in those states.
++//! Under `VICTORY_THIN=1`, `ffxDispatch` records a `thin::FFX_DISPATCH` opcode
++//! carrying an `Arc<FfxContext>` onto the thin command stream and replays onto
++//! `Recording::back`'s live `HostList`.
+ #![allow(non_snake_case)]
+ #![allow(clippy::not_unsafe_ptr_arg_deref)]
+ 
+-use std::ffi::c_void;
+-use std::sync::OnceLock;
++use std::collections::HashMap;
++use std::ffi::{CStr, c_void};
++use std::sync::atomic::{AtomicUsize, Ordering};
++use std::sync::{Arc, Mutex, OnceLock};
+ 
++use windows::Win32::Graphics::Direct3D12::*;
+ use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+ use windows::core::{Interface, PCSTR, PCWSTR};
+ 
+ use crate::object::This;
+ 
++mod metalfx;
+ pub(crate) mod rgb9e5;
+ mod simple;
+ 
+@@ -41,12 +40,19 @@ pub struct Header {
+ const CREATE_UPSCALE: u64 = 0x0001_0000;
+ const DISPATCH_UPSCALE: u64 = 0x0001_0001;
+ const QUERY_GET_VERSIONS: u64 = 4;
++const QUERY_GET_PROVIDER_VERSION: u64 = 6;
++const QUERY_GET_UPSCALE_RATIO: u64 = 0x0001_0002;
++const QUERY_GET_RENDER_RESOLUTION: u64 = 0x0001_0003;
+ const QUERY_JITTER_PHASE_COUNT: u64 = 0x0001_0004;
++const QUERY_JITTER_OFFSET: u64 = 0x0001_0005;
+ /// The console's backend description; the device is at +0x10, as in the
+ /// PC's DX12 one.
+ const CONSOLE_BACKEND: u64 = 0x0100_0002;
+ const BACKEND_DX12: u64 = 2;
+ 
++const METALFX_VERSION_ID: u64 = 0x0004_0000;
++const METALFX_VERSION_NAME: &CStr = c"MetalFX 4 Temporal";
++
+ /// `ffxCreateBackendDX12Desc`.
+ #[repr(C)]
+ struct BackendDx12 {
+@@ -70,7 +76,7 @@ const _: () = assert!(size_of::<CreateUpscale>() == 48);
+ /// `FfxApiResource`: the resource, its description, its state.
+ #[repr(C)]
+ #[derive(Clone, Copy)]
+-struct Resource {
++pub(crate) struct Resource {
+     resource: *mut c_void,
+     description: [u32; 8],
+     state: u32,
+@@ -80,7 +86,7 @@ const _: () = assert!(size_of::<Resource>() == 48);
+ /// `ffxDispatchDescUpscale`.
+ #[repr(C)]
+ #[derive(Clone, Copy)]
+-struct DispatchUpscale {
++pub(crate) struct DispatchUpscale {
+     kind: u64,
+     next: *mut Header,
+     command_list: *mut c_void,
+@@ -91,11 +97,13 @@ struct DispatchUpscale {
+     motion_vector_scale: [f32; 2],
+     render_size: [u32; 2],
+     upscale_size: [u32; 2],
+-    sharpening: bool,
++    /// Raw C `bool` bytes (stored as `u8` so arbitrary FFI/test bit patterns
++    /// cannot construct invalid Rust `bool` values).
++    sharpening: u8,
+     sharpness: f32,
+     frame_time_delta: f32,
+     pre_exposure: f32,
+-    reset: bool,
++    reset: u8,
+     camera: [f32; 4],
+     flags: u32,
+ }
+@@ -115,6 +123,52 @@ struct GetVersions {
+     names: *mut *const i8,
+ }
+ 
++#[repr(C)]
++struct ProviderVersion {
++    kind: u64,
++    next: *mut Header,
++    id: u64,
++    name: *const i8,
++}
++
++#[repr(C)]
++struct UpscaleRatio {
++    kind: u64,
++    next: *mut Header,
++    quality_mode: u32,
++    out_ratio: *mut f32,
++}
++
++#[repr(C)]
++struct RenderResolution {
++    kind: u64,
++    next: *mut Header,
++    display_width: u32,
++    display_height: u32,
++    quality_mode: u32,
++    out_render_width: *mut u32,
++    out_render_height: *mut u32,
++}
++
++#[repr(C)]
++struct JitterPhaseCount {
++    kind: u64,
++    next: *mut Header,
++    render_width: u32,
++    display_width: u32,
++    out: *mut i32,
++}
++
++#[repr(C)]
++struct JitterOffset {
++    kind: u64,
++    next: *mut Header,
++    index: i32,
++    phase_count: i32,
++    out_x: *mut f32,
++    out_y: *mut f32,
++}
++
+ /// FfxApiResourceState bits and the host states they stand for.
+ const FFX_UNORDERED_ACCESS: u32 = 1 << 1;
+ const FFX_COMPUTE_READ: u32 = 1 << 2;
+@@ -136,10 +190,97 @@ struct Api {
+     dispatch: Dispatch,
+ }
+ 
+-/// Whether the title's FidelityFX calls come here: `VICTORY_FFX_DIR` or
+-/// `VICTORY_FFX_SIMPLE=1` set.
++/// Deferred destruction of an external PC FFX SDK context after GPU submissions finish.
++struct DeferredExternalDestroy(usize);
++
++// SAFETY: external SDK context destroyed only after all GPU submissions complete.
++unsafe impl Send for DeferredExternalDestroy {}
++
++impl Drop for DeferredExternalDestroy {
++    fn drop(&mut self) {
++        let Some(api) = api() else { return };
++        let mut raw = self.0 as *mut c_void;
++        if !raw.is_null() {
++            // SAFETY: context created by `api.create`, no longer in use on CPU or GPU.
++            unsafe { (api.destroy)(&mut raw, std::ptr::null()) };
++        }
++    }
++}
++
++struct ExternalHandle(usize);
++
++impl Drop for ExternalHandle {
++    fn drop(&mut self) {
++        if self.0 != 0 {
++            crate::host::retire(DeferredExternalDestroy(self.0));
++            self.0 = 0;
++        }
++    }
++}
++
++enum ContextBackend {
++    Simple,
++    MetalFx(metalfx::Context),
++    External(Mutex<ExternalHandle>),
++}
++
++/// Owned upscaler context shared via `Arc` between the active handle table and
++/// any queued `VICTORY_THIN=1` command recordings, guaranteeing `ffxDestroyContext`
++/// while a thin list is queued never causes a use-after-free.
++pub(crate) struct FfxContext {
++    backend: ContextBackend,
++}
++
++impl FfxContext {
++    #[cfg(test)]
++    pub(crate) fn dummy_simple_for_test() -> Arc<Self> {
++        Arc::new(Self {
++            backend: ContextBackend::Simple,
++        })
++    }
++}
++
++static CONTEXTS: Mutex<Option<HashMap<usize, Arc<FfxContext>>>> = Mutex::new(None);
++static NEXT_HANDLE: AtomicUsize = AtomicUsize::new(0x5157_0001);
++
++fn register_context(ctx: FfxContext) -> usize {
++    let id = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
++    let mut map = CONTEXTS.lock().unwrap_or_else(|e| e.into_inner());
++    map.get_or_insert_with(HashMap::new)
++        .insert(id, Arc::new(ctx));
++    id
++}
++
++fn lookup_context(id: usize) -> Option<Arc<FfxContext>> {
++    if id == 0 {
++        return None;
++    }
++    let map = CONTEXTS.lock().unwrap_or_else(|e| e.into_inner());
++    map.as_ref()?.get(&id).cloned()
++}
++
++fn remove_context(id: usize) -> Option<Arc<FfxContext>> {
++    if id == 0 {
++        return None;
++    }
++    let mut map = CONTEXTS.lock().unwrap_or_else(|e| e.into_inner());
++    map.as_mut()?.remove(&id)
++}
++
++/// Whether the title's FidelityFX calls come here: `VICTORY_FFX_DIR`,
++/// `VICTORY_FSR_DLL`, `VICTORY_FFX_SIMPLE=1`, or `VICTORY_FFX_METALFX=1`
++/// (when Darwin + D3DMetal 4 + `nvngx.dll` are available).
+ pub fn enabled() -> bool {
+-    std::env::var_os("VICTORY_FFX_DIR").is_some() || fsr_dll().is_some() || simple_mode()
++    std::env::var_os("VICTORY_FFX_DIR").is_some()
++        || fsr_dll().is_some()
++        || simple_mode()
++        || metalfx::enabled()
++}
++
++/// Whether the user asked for `VICTORY_FFX_METALFX=1` (regardless of whether
++/// the host environment could activate MetalFX 4).
++pub fn metalfx_requested() -> bool {
++    metalfx::requested()
+ }
+ 
+ /// (Neptune) `VICTORY_FSR_DLL=<file>`: one PC FidelityFX DLL that exports the
+@@ -147,7 +288,9 @@ pub fn enabled() -> bool {
+ /// signedbin, an OptiScaler release or a PC game; or the SDK loader). Used in
+ /// place of `VICTORY_FFX_DIR`'s loader.
+ fn fsr_dll() -> Option<std::path::PathBuf> {
+-    std::env::var_os("VICTORY_FSR_DLL").filter(|p| !p.is_empty()).map(Into::into)
++    std::env::var_os("VICTORY_FSR_DLL")
++        .filter(|p| !p.is_empty())
++        .map(Into::into)
+ }
+ 
+ /// `VICTORY_FFX_SIMPLE=1`: no upscaler, the colour input scaled to the
+@@ -163,9 +306,6 @@ fn simple_mode() -> bool {
+     })
+ }
+ 
+-/// The context handed to the title in simple mode: never dereferenced.
+-const SIMPLE_CONTEXT: usize = 0x5157_0001;
+-
+ /// AMD's loader, loaded on first use. The upscaler it picks is loaded by
+ /// full path first, so the loader finds it without a change to the DLL
+ /// search path.
+@@ -264,18 +404,46 @@ pub extern "C" fn ffxCreateContext(
+     desc: *mut Header,
+     _memory: *const c_void,
+ ) -> ReturnCode {
++    if context.is_null() {
++        return ERROR_PARAMETER;
++    }
+     if simple_mode() {
+-        if context.is_null() {
++        let id = register_context(FfxContext {
++            backend: ContextBackend::Simple,
++        });
++        // SAFETY: the title's out pointer, checked for null.
++        unsafe { *context = id as *mut c_void };
++        return OK;
++    }
++    if metalfx::enabled() {
++        if desc.is_null() {
+             return ERROR_PARAMETER;
+         }
++        let Some(device) = host_device() else {
++            return ERROR;
++        };
++        // SAFETY: the title's chain of descriptions.
++        let Some(upscale) = (unsafe { upscale_in(desc) }) else {
++            return ERROR_PARAMETER;
++        };
++        let backend = match metalfx::Context::new(upscale, device) {
++            Some(mfx) => ContextBackend::MetalFx(mfx),
++            None => {
++                tracing::warn!(
++                    "ffx: MetalFX 4 context init failed; falling back to simple bilinear upscale"
++                );
++                ContextBackend::Simple
++            }
++        };
++        let id = register_context(FfxContext { backend });
+         // SAFETY: the title's out pointer, checked for null.
+-        unsafe { *context = SIMPLE_CONTEXT as *mut c_void };
++        unsafe { *context = id as *mut c_void };
+         return OK;
+     }
+     let (Some(api), Some(device)) = (api(), host_device()) else {
+         return ERROR;
+     };
+-    if context.is_null() || desc.is_null() {
++    if desc.is_null() {
          return ERROR_PARAMETER;
      }
-+    list.flush_barriers();
-+    list.profile_op(crate::gpu_profile::OpKind::Upscale, || crate::gpu_profile::builtin::FFX_UPSCALE);
-     d.command_list = list.list.as_raw();
-     // SAFETY: the SDK's call on an open host list with live textures.
-     let r = unsafe { (api.dispatch)(context, (&raw const d).cast()) };
+     // SAFETY: the title's chain of descriptions.
+@@ -292,35 +460,39 @@ pub extern "C" fn ffxCreateContext(
+         device,
+     };
+     upscale.next = (&raw mut dx12).cast();
++    let mut raw: *mut c_void = std::ptr::null_mut();
+     // SAFETY: the SDK's call with a chain that outlives it.
+-    let r = unsafe { (api.create)(context, (&raw mut upscale).cast(), std::ptr::null()) };
+-    let provider = provider_name(context);
++    let r = unsafe { (api.create)(&mut raw, (&raw mut upscale).cast(), std::ptr::null()) };
++    let provider = provider_name(&mut raw);
+     tracing::info!(
+         render = ?upscale.max_render, upscale = ?upscale.max_upscale, flags = upscale.flags, result = r, provider,
+         "ffx: upscale context on the host GPU"
+     );
++    if r == OK && !raw.is_null() {
++        let id = register_context(FfxContext {
++            backend: ContextBackend::External(Mutex::new(ExternalHandle(raw as usize))),
++        });
++        // SAFETY: the title's out pointer, checked for null.
++        unsafe { *context = id as *mut c_void };
++    } else {
++        // SAFETY: as above.
++        unsafe { *context = std::ptr::null_mut() };
++    }
+     r
+ }
+ 
+ /// The upscaler version the loader chose for a context, for the log.
+ fn provider_name(context: *mut *mut c_void) -> String {
+-    #[repr(C)]
+-    struct ProviderVersion {
+-        kind: u64,
+-        next: *mut Header,
+-        id: u64,
+-        name: *const i8,
+-    }
+     let Some(api) = api() else {
+         return String::new();
+     };
+     let mut q = ProviderVersion {
+-        kind: 6,
++        kind: QUERY_GET_PROVIDER_VERSION,
+         next: std::ptr::null_mut(),
+         id: 0,
+         name: std::ptr::null(),
+     };
+-    // SAFETY: the context pointer the title passed, checked for null.
++    // SAFETY: the context pointer the caller passed, checked for null.
+     if context.is_null() || unsafe { (*context).is_null() } {
+         return String::new();
+     }
+@@ -329,7 +501,7 @@ fn provider_name(context: *mut *mut c_void) -> String {
+         return String::new();
+     }
+     // SAFETY: the loader's nul-terminated name.
+-    unsafe { std::ffi::CStr::from_ptr(q.name) }
++    unsafe { CStr::from_ptr(q.name) }
+         .to_string_lossy()
+         .into_owned()
+ }
+@@ -338,31 +510,53 @@ pub extern "C" fn ffxDestroyContext(
+     context: *mut *mut c_void,
+     _memory: *const c_void,
+ ) -> ReturnCode {
+-    if simple_mode() {
+-        return OK;
++    if context.is_null() {
++        return ERROR_PARAMETER;
+     }
+-    let Some(api) = api() else { return ERROR };
+-    // SAFETY: a context this module created.
+-    unsafe { (api.destroy)(context, std::ptr::null()) }
++    // SAFETY: non-null out pointer holding our context handle.
++    let id = unsafe { *context as usize };
++    // SAFETY: clear caller's handle.
++    unsafe { *context = std::ptr::null_mut() };
++    // Removing from the table drops our `Arc`; if a thin recording still owns
++    // an `Arc`, destruction is deferred until translation finishes AND then
++    // retired via `host::retire` until GPU completion.
++    let _ = remove_context(id);
++    OK
+ }
+ 
+ pub extern "C" fn ffxConfigure(context: *mut *mut c_void, desc: *const Header) -> ReturnCode {
+-    if simple_mode() {
+-        return OK;
+-    }
+-    let Some(api) = api() else { return ERROR };
+     if !desc.is_null() {
+         // SAFETY: the title's description.
+         note("ffxConfigure", unsafe { (*desc).kind });
+     }
+-    // SAFETY: passed on as the title made it.
+-    unsafe { (api.configure)(context, desc) }
++    if simple_mode() || metalfx::enabled() {
++        return OK;
++    }
++    let Some(api) = api() else { return ERROR };
++    if context.is_null() {
++        return ERROR_PARAMETER;
++    }
++    // SAFETY: checked non-null.
++    let id = unsafe { *context as usize };
++    let Some(ctx) = lookup_context(id) else {
++        return ERROR_PARAMETER;
++    };
++    let ContextBackend::External(ref ext) = ctx.backend else {
++        return OK;
++    };
++    let guard = ext.lock().unwrap_or_else(|e| e.into_inner());
++    let mut raw = guard.0 as *mut c_void;
++    // SAFETY: passed on with the underlying external context.
++    unsafe { (api.configure)(&mut raw, desc) }
+ }
+ 
+ pub extern "C" fn ffxQuery(context: *mut *mut c_void, desc: *mut Header) -> ReturnCode {
+     if simple_mode() {
+         return simple_query(desc);
+     }
++    if metalfx::enabled() {
++        return metalfx_query(desc);
++    }
+     let (Some(api), Some(device)) = (api(), host_device()) else {
+         return ERROR;
+     };
+@@ -381,10 +575,18 @@ pub extern "C" fn ffxQuery(context: *mut *mut c_void, desc: *mut Header) -> Retu
+         return unsafe { (api.query)(context, (&raw mut q).cast()) };
+     }
+     // SAFETY: a null context pointer or one this module filled.
+-    let contextless = context.is_null() || unsafe { (*context).is_null() };
+-    if !contextless {
++    let id = if context.is_null() {
++        0
++    } else {
++        unsafe { *context as usize }
++    };
++    if let Some(ctx) = lookup_context(id)
++        && let ContextBackend::External(ref ext) = ctx.backend
++    {
++        let guard = ext.lock().unwrap_or_else(|e| e.into_inner());
++        let mut raw = guard.0 as *mut c_void;
+         // SAFETY: passed on with the PC context.
+-        let r = unsafe { (api.query)(context, desc) };
++        let r = unsafe { (api.query)(&mut raw, desc) };
+         log_query(kind, desc, r);
+         return r;
+     }
+@@ -406,13 +608,124 @@ pub extern "C" fn ffxQuery(context: *mut *mut c_void, desc: *mut Header) -> Retu
+     // SAFETY: the chain's end, restored before returning.
+     unsafe { (*last).next = (&raw mut dx12).cast() };
+     // SAFETY: the title's description with the backend chained for the call.
+-    let r = unsafe { (api.query)(context, desc) };
++    let r = unsafe { (api.query)(std::ptr::null_mut(), desc) };
+     // SAFETY: the chain's end again, as the title made it.
+     unsafe { (*last).next = std::ptr::null_mut() };
+     log_query(kind, desc, r);
+     r
+ }
+ 
++fn quality_ratio(quality_mode: u32) -> f32 {
++    match quality_mode {
++        0 => 1.0, // NativeAA
++        1 => 1.5, // Quality
++        2 => 1.7, // Balanced
++        3 => 2.0, // Performance
++        4 => 3.0, // UltraPerformance
++        _ => 1.5,
++    }
++}
++
++/// Answers FidelityFX queries in native Apple MetalFX 4 Temporal mode.
++fn metalfx_query(desc: *mut Header) -> ReturnCode {
++    if desc.is_null() {
++        return ERROR_PARAMETER;
++    }
++    // SAFETY: the title's description.
++    let kind = unsafe { (*desc).kind };
++    note("ffxQuery(metalfx)", kind);
++    match kind {
++        QUERY_GET_VERSIONS => {
++            // SAFETY: `ffxQueryDescGetVersions`.
++            let q = unsafe { &*desc.cast::<GetVersions>() };
++            if !q.count.is_null() {
++                if q.ids.is_null() && q.names.is_null() {
++                    // SAFETY: caller's count out-pointer.
++                    unsafe { *q.count = 1 };
++                } else {
++                    // SAFETY: caller's capacity and output arrays.
++                    let cap = unsafe { *q.count };
++                    unsafe { *q.count = 1 };
++                    if cap < 1 {
++                        return ERROR;
++                    }
++                    unsafe {
++                        if !q.ids.is_null() {
++                            *q.ids = METALFX_VERSION_ID;
++                        }
++                        if !q.names.is_null() {
++                            *q.names = METALFX_VERSION_NAME.as_ptr();
++                        }
++                    }
++                }
++            }
++            OK
++        }
++        QUERY_GET_PROVIDER_VERSION => {
++            // SAFETY: `ffxQueryDescGetProviderVersion`.
++            let q = unsafe { &mut *desc.cast::<ProviderVersion>() };
++            q.id = METALFX_VERSION_ID;
++            q.name = METALFX_VERSION_NAME.as_ptr();
++            OK
++        }
++        QUERY_GET_UPSCALE_RATIO => {
++            // SAFETY: `ffxQueryDescUpscaleGetUpscaleRatioFromQualityMode`.
++            let q = unsafe { &*desc.cast::<UpscaleRatio>() };
++            if !q.out_ratio.is_null() {
++                // SAFETY: caller's out-pointer.
++                unsafe { *q.out_ratio = quality_ratio(q.quality_mode) };
++            }
++            OK
++        }
++        QUERY_GET_RENDER_RESOLUTION => {
++            // SAFETY: `ffxQueryDescUpscaleGetRenderResolutionFromQualityMode`.
++            let q = unsafe { &*desc.cast::<RenderResolution>() };
++            let ratio = quality_ratio(q.quality_mode);
++            let rw = ((q.display_width as f32 / ratio).round() as u32).max(1);
++            let rh = ((q.display_height as f32 / ratio).round() as u32).max(1);
++            if !q.out_render_width.is_null() {
++                // SAFETY: caller's out-pointer.
++                unsafe { *q.out_render_width = rw };
++            }
++            if !q.out_render_height.is_null() {
++                // SAFETY: caller's out-pointer.
++                unsafe { *q.out_render_height = rh };
++            }
++            OK
++        }
++        QUERY_JITTER_PHASE_COUNT => {
++            // SAFETY: `ffxQueryDescUpscaleGetJitterPhaseCount`.
++            let q = unsafe { &*desc.cast::<JitterPhaseCount>() };
++            let count = metalfx::jitter_phase_count(q.render_width, q.display_width);
++            if !q.out.is_null() {
++                // SAFETY: caller's out-pointer.
++                unsafe { *q.out = count };
++            }
++            log_query(kind, desc, OK);
++            OK
++        }
++        QUERY_JITTER_OFFSET => {
++            // SAFETY: `ffxQueryDescUpscaleGetJitterOffset`.
++            let q = unsafe { &*desc.cast::<JitterOffset>() };
++            let (x, y) = metalfx::jitter_offset(q.index, q.phase_count);
++            if !q.out_x.is_null() {
++                // SAFETY: caller's out-pointer.
++                unsafe { *q.out_x = x };
++            }
++            if !q.out_y.is_null() {
++                // SAFETY: caller's out-pointer.
++                unsafe { *q.out_y = y };
++            }
++            log_query(kind, desc, OK);
++            OK
++        }
++        _ => {
++            log_query(kind, desc, OK);
++            OK
++        }
++    }
++}
++
+ /// Simple mode's answers: one jitter phase (the title then keeps the same
+ /// sub-pixel offset every frame, nothing to accumulate); other queries are
+ /// logged and answered as done.
+@@ -423,14 +736,28 @@ fn simple_query(desc: *mut Header) -> ReturnCode {
+     // SAFETY: the title's description.
+     let kind = unsafe { (*desc).kind };
+     note("ffxQuery", kind);
+-    if kind == QUERY_JITTER_PHASE_COUNT {
+-        // SAFETY: a description of this type (`log_query`'s layout): the
+-        // output pointer after the header and the two widths.
+-        let out = unsafe { *desc.cast::<u8>().add(24).cast::<*mut i32>() };
+-        if !out.is_null() {
+-            // SAFETY: the title's output.
+-            unsafe { *out = 1 };
++    match kind {
++        QUERY_JITTER_PHASE_COUNT => {
++            // SAFETY: `ffxQueryDescUpscaleGetJitterPhaseCount`.
++            let q = unsafe { &*desc.cast::<JitterPhaseCount>() };
++            if !q.out.is_null() {
++                // SAFETY: the title's output.
++                unsafe { *q.out = 1 };
++            }
+         }
++        QUERY_JITTER_OFFSET => {
++            // SAFETY: `ffxQueryDescUpscaleGetJitterOffset`.
++            let q = unsafe { &*desc.cast::<JitterOffset>() };
++            if !q.out_x.is_null() {
++                // SAFETY: the title's output.
++                unsafe { *q.out_x = 0.0 };
++            }
++            if !q.out_y.is_null() {
++                // SAFETY: the title's output.
++                unsafe { *q.out_y = 0.0 };
++            }
++        }
++        _ => {}
+     }
+     OK
+ }
+@@ -443,14 +770,6 @@ fn log_query(kind: u64, desc: *mut Header, r: ReturnCode) {
+         return;
+     }
+     seen.push(kind);
+-    #[repr(C)]
+-    struct JitterPhaseCount {
+-        kind: u64,
+-        next: *mut Header,
+-        render_width: u32,
+-        display_width: u32,
+-        out: *mut i32,
+-    }
+     if kind == QUERY_JITTER_PHASE_COUNT {
+         // SAFETY: a description of this type.
+         let q = unsafe { &*desc.cast::<JitterPhaseCount>() };
+@@ -463,21 +782,33 @@ fn log_query(kind: u64, desc: *mut Header, r: ReturnCode) {
+             ?count,
+             "ffx: jitter phase count"
+         );
++    } else if kind == QUERY_JITTER_OFFSET {
++        // SAFETY: a description of this type.
++        let q = unsafe { &*desc.cast::<JitterOffset>() };
++        let x = (r == OK && !q.out_x.is_null()).then(|| unsafe { *q.out_x });
++        let y = (r == OK && !q.out_y.is_null()).then(|| unsafe { *q.out_y });
++        tracing::info!(
++            r,
++            q.index,
++            q.phase_count,
++            ?x,
++            ?y,
++            "ffx: first jitter offset query"
++        );
+     } else {
+         tracing::info!(r, "ffx: query {kind:#x}");
+     }
+ }
+ 
+ pub extern "C" fn ffxDispatch(context: *mut *mut c_void, desc: *const Header) -> ReturnCode {
+-    let api = if simple_mode() {
+-        None
+-    } else {
+-        let Some(api) = api() else { return ERROR };
+-        Some(api)
+-    };
+     if context.is_null() || desc.is_null() {
+         return ERROR_PARAMETER;
+     }
++    // SAFETY: non-null context handle pointer.
++    let id = unsafe { *context as usize };
++    let Some(ctx) = lookup_context(id) else {
++        return ERROR_PARAMETER;
++    };
+     // SAFETY: the title's description.
+     let kind = unsafe { (*desc).kind };
+     if kind != DISPATCH_UPSCALE {
+@@ -486,25 +817,91 @@ pub extern "C" fn ffxDispatch(context: *mut *mut c_void, desc: *const Header) ->
+     }
+     // SAFETY: a description of this type.
+     let mut d = unsafe { *desc.cast::<DispatchUpscale>() };
++    if !d.next.is_null() {
++        // SAFETY: chained extension header.
++        note("ffxDispatch.next", unsafe { (*d.next).kind });
++    }
++    // Tag the chronologically first dispatch on the title's recording thread so
++    // parallel `VICTORY_THIN=1` workers cannot invert `Reset=1` across frames.
++    if let ContextBackend::MetalFx(ref mfx) = ctx.backend
++        && mfx.take_first_record()
++    {
++        d.reset = 1;
++    }
+     let title_list = d.command_list as This;
+-    let Some(list) = crate::list::host_list(title_list) else {
+-        return ERROR_PARAMETER;
++    if let Some(list) = crate::list::host_list(title_list) {
++        return dispatch_on_host(&ctx, title_list, list, d);
++    }
++    // Under `VICTORY_THIN=1`, `List.host` is `None`; record into `thin::Front`
++    // and replay onto `Recording::back`'s live `HostList`.
++    if crate::list::thin::record_ffx_dispatch(title_list, ctx, &d) {
++        return OK;
++    }
++    static MISSED_LIST: std::sync::Once = std::sync::Once::new();
++    MISSED_LIST.call_once(|| {
++        tracing::warn!(?title_list, "ffx: dispatch on list with neither host list nor active thin recording");
++    });
++    ERROR_PARAMETER
++}
++
++/// Replays a `thin::FFX_DISPATCH` opcode onto `Recording::back`.
++pub(crate) fn dispatch_recorded(ctx: Arc<FfxContext>, back_list: This, d: DispatchUpscale) {
++    let Some(list) = crate::list::host_list(back_list) else {
++        return;
+     };
++    let _ = dispatch_on_host(&ctx, back_list, list, d);
++}
++
++fn uav_barrier(resource: &ID3D12Resource) -> D3D12_RESOURCE_BARRIER {
++    D3D12_RESOURCE_BARRIER {
++        Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
++        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
++        Anonymous: D3D12_RESOURCE_BARRIER_0 {
++            UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
++                // SAFETY: borrowed pointer; `HostList` keeps an owned ref until flushed.
++                pResource: unsafe { std::mem::transmute_copy(resource) },
++            }),
++        },
++    }
++}
++
++fn dispatch_on_host(
++    ctx: &Arc<FfxContext>,
++    title_list: This,
++    list: &crate::host::HostList,
++    mut d: DispatchUpscale,
++) -> ReturnCode {
++    // Retain the context on `HostList` until `HostList::reset()` (strictly after
++    // GPU execution), so `ffxDestroyContext` before submission or with
++    // `VICTORY_BURY_LAG=0` can never free the scaler before the list runs.
++    list.keep_any(Arc::clone(ctx));
+     let output = d.resources[OUTPUT].resource as This;
+     let input = d.resources[0].resource as This;
+     let Some(destination) = crate::resource::host_resource(output) else {
+         missing_texture(OUTPUT, output);
+         return ERROR_PARAMETER;
+     };
++    const DXGI_R9G9B9E5_SHAREDEXP: i32 = 67;
++    // SAFETY: live host texture.
++    let dest_format = unsafe { destination.GetDesc() }.Format.0;
+     let writable = crate::host::legal_state(destination, HOST_UNORDERED_ACCESS) == HOST_UNORDERED_ACCESS
+-        && (api.is_some() || simple::supports(destination, true));
++        && match &ctx.backend {
++            ContextBackend::Simple => simple::supports(destination, true),
++            ContextBackend::MetalFx(_) => dest_format != DXGI_R9G9B9E5_SHAREDEXP,
++            ContextBackend::External(_) => true,
++        };
+     let packed_output = if !writable {
+         let Some(packed) = crate::resource::rgb9e5_fsr_output(output)
+             .filter(|packed| packed.matches(d.upscale_size))
+         else {
+             static REPORTED: std::sync::Once = std::sync::Once::new();
+             REPORTED.call_once(|| {
+-                tracing::warn!(?output, size = ?d.upscale_size, "ffx: output is not writable and has no matching RGB9E5 fallback");
++                tracing::warn!(
++                    ?output,
++                    dest_format,
++                    size = ?d.upscale_size,
++                    "ffx: output is not writable and has no matching RGB9E5 fallback"
++                );
+             });
+             return ERROR_PARAMETER;
+         };
+@@ -512,79 +909,192 @@ pub extern "C" fn ffxDispatch(context: *mut *mut c_void, desc: *const Header) ->
+     } else {
+         None
+     };
+-    let Some(api) = api else {
+-        return simple_dispatch(list, title_list, &d, (input, output), destination, packed_output);
+-    };
+-    for (i, r) in d.resources.iter_mut().enumerate() {
+-        if i == OUTPUT && let Some(packed) = packed_output {
+-            *r = packed.sdk_resource(list);
+-            continue;
+-        }
+-        if r.resource.is_null() {
+-            continue;
++
++    match &ctx.backend {
++        ContextBackend::Simple => {
++            simple_dispatch(list, title_list, &d, (input, output), destination, packed_output)
+         }
+-        let title = r.resource as This;
+-        let Some(texture) = crate::resource::host_resource(title) else {
+-            missing_texture(i, title);
+-            r.resource = std::ptr::null_mut();
+-            continue;
+-        };
+-        let (wanted, ffx) = if i == OUTPUT {
+-            (HOST_UNORDERED_ACCESS, FFX_UNORDERED_ACCESS)
+-        } else {
+-            (HOST_NON_PIXEL_SHADER_RESOURCE, FFX_COMPUTE_READ)
+-        };
+-        crate::list::ensure_state(list, title, wanted);
+-        if crate::host::legal_state(texture, wanted) != wanted {
+-            tracing::warn!(
+-                slot = i,
+-                wanted,
+-                "ffx: the host texture cannot take the upscaler's state"
++        ContextBackend::MetalFx(mfx) => {
++            let mut inputs: [Option<&ID3D12Resource>; 5] = [None; 5];
++            let slot_active = [
++                true,                // 0: color
++                true,                // 1: depth
++                true,                // 2: motion vectors
++                mfx.uses_exposure(), // 3: exposure (only HDR without AutoExposure)
++                mfx.uses_reactive(), // 4: reactive mask
++            ];
++            for (i, slot) in inputs.iter_mut().enumerate() {
++                if !slot_active[i] {
++                    continue;
++                }
++                let raw = d.resources[i].resource;
++                if raw.is_null() {
++                    continue;
++                }
++                let title = raw as This;
++                list.twin_use(title, false, false);
++                let Some(texture) = crate::resource::host_resource(title) else {
++                    missing_texture(i, title);
++                    continue;
++                };
++                crate::list::ensure_state(list, title, HOST_NON_PIXEL_SHADER_RESOURCE);
++                list.keep(texture);
++                *slot = Some(texture);
++            }
++            let Some(color) = inputs[0] else {
++                return ERROR_PARAMETER;
++            };
++            let target = match packed_output {
++                Some(packed) => packed.float(list),
++                None => {
++                    crate::list::ensure_state(list, output, HOST_UNORDERED_ACCESS);
++                    list.keep(destination);
++                    destination
++                }
++            };
++            list.flush_barriers();
++            list.profile_op(crate::gpu_profile::OpKind::Upscale, || {
++                crate::gpu_profile::builtin::FFX_UPSCALE
++            });
++            let r = mfx.evaluate(
++                list,
++                &d,
++                color,
++                target,
++                inputs[1],
++                inputs[2],
++                inputs[3],
++                inputs[4],
+             );
++            if r == OK {
++                if let Some(packed) = packed_output {
++                    packed.copy_to(list, output, destination);
++                    static FIRST_PACK: std::sync::Once = std::sync::Once::new();
++                    FIRST_PACK.call_once(|| {
++                        tracing::info!(?output, size = ?d.upscale_size, "ffx/metalfx: recorded RGB9E5 output conversion");
++                    });
++                } else {
++                    list.push_barrier(uav_barrier(destination));
++                }
++                crate::texture::host_written(output);
++                #[cfg(feature = "diagnostics")]
++                {
++                    crate::capture::note_target(input);
++                    crate::capture::note_target(output);
++                }
++                // ReplayTemporalScale ends and restores the active MTL4ComputeCommandEncoder.
++                crate::list::forget_host_bindings(title_list);
++                OK
++            } else {
++                // Never leave the output texture unwritten if MetalFX fails; fall back
++                // cleanly to simple bilinear upscale on the same command list.
++                static FALLBACK_LOGGED: std::sync::Once = std::sync::Once::new();
++                FALLBACK_LOGGED.call_once(|| {
++                    tracing::warn!(
++                        result = r,
++                        render = ?d.render_size,
++                        upscale = ?d.upscale_size,
++                        "ffx/metalfx: EvaluateFeature failed; falling back to simple bilinear upscale"
++                    );
++                });
++                crate::list::forget_host_bindings(title_list);
++                simple_dispatch(list, title_list, &d, (input, output), destination, packed_output)
++            }
+         }
+-        // An RGB9E5 texture the host made as RGBA16F (`resource::target_format`)
+-        // is announced to the SDK as what it really is.
+-        const FFX_R16G16B16A16_FLOAT: u32 = 4;
+-        const FFX_R9G9B9E5_SHAREDEXP: u32 = 29;
+-        const DXGI_R16G16B16A16_FLOAT: i32 = 10;
+-        // SAFETY: a live host texture.
+-        let host_format = unsafe { texture.GetDesc() }.Format.0;
+-        if r.description[1] == FFX_R9G9B9E5_SHAREDEXP && host_format == DXGI_R16G16B16A16_FLOAT {
+-            r.description[1] = FFX_R16G16B16A16_FLOAT;
+-        }
+-        r.resource = texture.as_raw();
+-        r.state = ffx;
+-    }
+-    if d.resources[0].resource.is_null() || d.resources[OUTPUT].resource.is_null() {
+-        return ERROR_PARAMETER;
+-    }
+-    d.command_list = list.list.as_raw();
+-    // SAFETY: the SDK's call on an open host list with live textures.
+-    let r = unsafe { (api.dispatch)(context, (&raw const d).cast()) };
+-    if r == OK {
+-        if let Some(packed) = packed_output {
+-            packed.copy_to(list, output, destination);
+-            static FIRST_PACK: std::sync::Once = std::sync::Once::new();
+-            FIRST_PACK.call_once(|| {
+-                tracing::info!(?output, size = ?d.upscale_size, "ffx: recorded RGB9E5 output conversion");
++        ContextBackend::External(ext) => {
++            let Some(api) = api() else { return ERROR };
++            for (i, r) in d.resources.iter_mut().enumerate() {
++                if i == OUTPUT && let Some(packed) = packed_output {
++                    *r = packed.sdk_resource(list);
++                    continue;
++                }
++                if r.resource.is_null() {
++                    continue;
++                }
++                let title = r.resource as This;
++                if i != OUTPUT {
++                    list.twin_use(title, false, false);
++                }
++                let Some(texture) = crate::resource::host_resource(title) else {
++                    missing_texture(i, title);
++                    r.resource = std::ptr::null_mut();
++                    continue;
++                };
++                let (wanted, ffx) = if i == OUTPUT {
++                    (HOST_UNORDERED_ACCESS, FFX_UNORDERED_ACCESS)
++                } else {
++                    (HOST_NON_PIXEL_SHADER_RESOURCE, FFX_COMPUTE_READ)
++                };
++                crate::list::ensure_state(list, title, wanted);
++                list.keep(texture);
++                if crate::host::legal_state(texture, wanted) != wanted {
++                    tracing::warn!(
++                        slot = i,
++                        wanted,
++                        "ffx: the host texture cannot take the upscaler's state"
++                    );
++                }
++                // An RGB9E5 texture the host made as RGBA16F (`resource::target_format`)
++                // is announced to the SDK as what it really is.
++                const FFX_R16G16B16A16_FLOAT: u32 = 4;
++                const FFX_R9G9B9E5_SHAREDEXP: u32 = 29;
++                const DXGI_R16G16B16A16_FLOAT: i32 = 10;
++                // SAFETY: a live host texture.
++                let host_format = unsafe { texture.GetDesc() }.Format.0;
++                if r.description[1] == FFX_R9G9B9E5_SHAREDEXP
++                    && host_format == DXGI_R16G16B16A16_FLOAT
++                {
++                    r.description[1] = FFX_R16G16B16A16_FLOAT;
++                }
++                r.resource = texture.as_raw();
++                r.state = ffx;
++            }
++            if d.resources[0].resource.is_null() || d.resources[OUTPUT].resource.is_null() {
++                return ERROR_PARAMETER;
++            }
++            list.flush_barriers();
++            list.profile_op(crate::gpu_profile::OpKind::Upscale, || {
++                crate::gpu_profile::builtin::FFX_UPSCALE
+             });
+-        }
+-        crate::texture::host_written(output);
+-        #[cfg(feature = "diagnostics")]
+-        {
+-            crate::capture::note_target(input);
+-            crate::capture::note_target(output);
++            d.command_list = list.list.as_raw();
++            let guard = ext.lock().unwrap_or_else(|e| e.into_inner());
++            let mut raw = guard.0 as *mut c_void;
++            // SAFETY: the SDK's call on an open host list with live textures.
++            let r = unsafe { (api.dispatch)(&mut raw, (&raw const d).cast()) };
++            drop(guard);
++            if r == OK {
++                if let Some(packed) = packed_output {
++                    packed.copy_to(list, output, destination);
++                    static FIRST_PACK: std::sync::Once = std::sync::Once::new();
++                    FIRST_PACK.call_once(|| {
++                        tracing::info!(?output, size = ?d.upscale_size, "ffx: recorded RGB9E5 output conversion");
++                    });
++                }
++                crate::texture::host_written(output);
++                #[cfg(feature = "diagnostics")]
++                {
++                    crate::capture::note_target(input);
++                    crate::capture::note_target(output);
++                }
++            }
++            // The upscaler bound its own heaps, root signature and pipeline.
++            crate::list::forget_host_bindings(title_list);
++            static FIRST: std::sync::Once = std::sync::Once::new();
++            FIRST.call_once(|| {
++                tracing::info!(
++                    render = ?d.render_size,
++                    upscale = ?d.upscale_size,
++                    result = r,
++                    ?input,
++                    ?output,
++                    format = dest_format,
++                    packed = packed_output.is_some(),
++                    "ffx: first upscale recorded on the host GPU"
++                );
++            });
++            r
+         }
+     }
+-    // The upscaler bound its own heaps, root signature and pipeline.
+-    crate::list::forget_host_bindings(title_list);
+-    static FIRST: std::sync::Once = std::sync::Once::new();
+-    FIRST.call_once(|| {
+-        // SAFETY: the destination is a live host texture.
+-        let format = unsafe { destination.GetDesc() }.Format.0;
+-        tracing::info!(render = ?d.render_size, upscale = ?d.upscale_size, result = r, ?input, ?output, format, packed = packed_output.is_some(), "ffx: first upscale recorded on the host GPU");
+-    });
+-    r
+ }
+ 
+ /// [`ffxDispatch`] in simple mode: the colour input's render rectangle
+@@ -595,7 +1105,7 @@ fn simple_dispatch(
+     title_list: This,
+     d: &DispatchUpscale,
+     (input, output): (This, This),
+-    destination: &windows::Win32::Graphics::Direct3D12::ID3D12Resource,
++    destination: &ID3D12Resource,
+     packed: Option<&'static rgb9e5::Output>,
+ ) -> ReturnCode {
+     let Some(source) = crate::resource::host_resource(input) else {
+@@ -607,6 +1117,7 @@ fn simple_dispatch(
+         REPORTED.call_once(|| tracing::warn!(?input, "ffx: simple upscale: the colour input cannot be sampled"));
+         return ERROR_PARAMETER;
+     }
++    list.twin_use(input, false, false);
+     crate::list::ensure_state(list, input, HOST_NON_PIXEL_SHADER_RESOURCE);
+     let target = match packed {
+         Some(p) => p.float(list),
+@@ -631,7 +1142,7 @@ fn simple_dispatch(
+ }
+ 
+ fn missing_texture(slot: usize, title: This) {
+-    use std::sync::atomic::{AtomicU8, Ordering};
++    use std::sync::atomic::AtomicU8;
+     static REPORTED: AtomicU8 = AtomicU8::new(0);
+     let bit = 1 << slot;
+     if REPORTED.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+@@ -680,4 +1191,85 @@ mod tests {
+         // SAFETY: an empty chain.
+         assert!(unsafe { upscale_in(std::ptr::null()) }.is_none());
+     }
++
++    #[test]
++    fn metalfx_queries_return_jitter_phase_offsets_and_versions() {
++        let mut phases = 0i32;
++        let mut q_phase = JitterPhaseCount {
++            kind: QUERY_JITTER_PHASE_COUNT,
++            next: std::ptr::null_mut(),
++            render_width: 1280,
++            display_width: 1920,
++            out: &mut phases,
++        };
++        assert_eq!(metalfx_query((&raw mut q_phase).cast()), OK);
++        assert_eq!(phases, 18);
++
++        let (mut jx, mut jy) = (99.0f32, 99.0f32);
++        let mut q_off = JitterOffset {
++            kind: QUERY_JITTER_OFFSET,
++            next: std::ptr::null_mut(),
++            index: 0,
++            phase_count: phases,
++            out_x: &mut jx,
++            out_y: &mut jy,
++        };
++        assert_eq!(metalfx_query((&raw mut q_off).cast()), OK);
++        assert!(jx > -0.5 && jx < 0.5);
++        assert!(jy > -0.5 && jy < 0.5);
++
++        let mut count = 0u64;
++        let mut q_ver = GetVersions {
++            kind: QUERY_GET_VERSIONS,
++            next: std::ptr::null_mut(),
++            create_kind: CREATE_UPSCALE,
++            device: std::ptr::null_mut(),
++            count: &mut count,
++            ids: std::ptr::null_mut(),
++            names: std::ptr::null_mut(),
++        };
++        assert_eq!(metalfx_query((&raw mut q_ver).cast()), OK);
++        assert_eq!(count, 1);
++
++        let mut id = 0u64;
++        let mut name: *const i8 = std::ptr::null();
++        q_ver.ids = &mut id;
++        q_ver.names = &mut name;
++        // Zero capacity with non-null output arrays returns ERROR and reports required count.
++        count = 0;
++        assert_eq!(metalfx_query((&raw mut q_ver).cast()), ERROR);
++        assert_eq!(count, 1);
++        assert_eq!(id, 0);
++        assert!(name.is_null());
++
++        assert_eq!(metalfx_query((&raw mut q_ver).cast()), OK);
++        assert_eq!(id, METALFX_VERSION_ID);
++        assert!(!name.is_null());
++        // SAFETY: static CStr pointer returned by `metalfx_query`.
++        assert_eq!(unsafe { CStr::from_ptr(name) }, METALFX_VERSION_NAME);
++    }
++
++    #[test]
++    fn context_registry_round_trip_and_destroy() {
++        let id = register_context(FfxContext {
++            backend: ContextBackend::Simple,
++        });
++        let held = lookup_context(id).expect("registered context");
++        assert_eq!(Arc::strong_count(&held), 2);
++        let mut handle = id as *mut c_void;
++        assert_eq!(ffxDestroyContext(&mut handle, std::ptr::null()), OK);
++        assert!(handle.is_null());
++        assert!(lookup_context(id).is_none());
++        // Holding an Arc on a HostList keeps context alive until HostList::reset().
++        if let Some(host) = crate::host::host() {
++            let list = host.new_list().expect("host list");
++            list.keep_any(Arc::clone(&held));
++            assert_eq!(Arc::strong_count(&held), 2);
++            list.close();
++            assert_eq!(Arc::strong_count(&held), 2);
++            list.reset();
++            assert_eq!(Arc::strong_count(&held), 1);
++            list.close();
++        }
++    }
+ }
+diff --git a/crates/victory-gpu/src/ffx/metalfx.rs b/crates/victory-gpu/src/ffx/metalfx.rs
+new file mode 100644
+index 0000000..a8dd433
+--- /dev/null
++++ b/crates/victory-gpu/src/ffx/metalfx.rs
+@@ -0,0 +1,957 @@
++//! Native Apple MetalFX 4 Temporal upscaling (`VICTORY_FFX_METALFX=1`)
++//! via Apple GPTK 4's `nvngx.dll` (`nvngx-on-metalfx.dll`) Wine bridge.
++//!
++//! Under CrossOver + D3DMetal 4.0b3 on macOS >= 26.0, `nvngx.dll` forwards
++//! `NVSDK_NGX_Feature_SuperSampling` (`Feature = 1`) to D3DMetal's
++//! `TemporalSuperSamplerMPL` (`MTL4FXTemporalScaler`).
++
++use std::ffi::{CStr, c_void};
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::sync::{Mutex, OnceLock};
++
++use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
++use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
++use windows::core::{Interface, PCSTR, w};
++
++use super::{CreateUpscale, DispatchUpscale, ERROR, ERROR_PARAMETER, OK, ReturnCode};
++
++type NvResult = u32;
++const NVSDK_NGX_RESULT_SUCCESS: NvResult = 1;
++const NVSDK_NGX_VERSION_API: u32 = 0x0000_0015;
++const NVSDK_NGX_FEATURE_SUPER_SAMPLING: u32 = 1;
++const VICTORY_NGX_APP_ID: u64 = 0x5649_4354_4F52_5934;
++
++/// FidelityFX `FfxApiCreateContextUpscaleFlags` bits.
++pub(super) const FFX_FLAG_HDR: u32 = 1 << 0;
++pub(super) const FFX_FLAG_DISPLAY_RES_MV: u32 = 1 << 1;
++pub(super) const FFX_FLAG_MV_JITTERED: u32 = 1 << 2;
++pub(super) const FFX_FLAG_DEPTH_INVERTED: u32 = 1 << 3;
++pub(super) const FFX_FLAG_AUTO_EXPOSURE: u32 = 1 << 5;
++
++/// NGX `NVSDK_NGX_DLSS_Feature_Flags` bits (`DLSS.Feature.Create.Flags`).
++pub(super) const NGX_FLAG_IS_HDR: i32 = 0x01;
++pub(super) const NGX_FLAG_MV_LOW_RES: i32 = 0x02;
++pub(super) const NGX_FLAG_MV_JITTERED: i32 = 0x04;
++pub(super) const NGX_FLAG_DEPTH_INVERTED: i32 = 0x08;
++pub(super) const NGX_FLAG_AUTO_EXPOSURE: i32 = 0x40;
++
++#[inline]
++fn ngx_succeeded(r: NvResult) -> bool {
++    r == NVSDK_NGX_RESULT_SUCCESS || (r != 0 && (r & 0xFFF0_0000) != 0xBAD0_0000)
++}
++
++#[repr(C)]
++struct NgxParameter {
++    vtable: *const NgxParameterVTable,
++}
++
++/// Verified `NGX_Parameter_PackVTable` layout from GPTK 4 `nvngx-on-metalfx.dll`
++/// (`[0..7]` Set_*, `[8..15]` Get_*, `[16]` Reset).
++#[repr(C)]
++struct NgxParameterVTable {
++    set_void: unsafe extern "C" fn(*mut NgxParameter, *const i8, *mut c_void),
++    set_d3d12_resource: unsafe extern "C" fn(*mut NgxParameter, *const i8, *mut c_void),
++    set_d3d11_resource: unsafe extern "C" fn(*mut NgxParameter, *const i8, *mut c_void),
++    set_int: unsafe extern "C" fn(*mut NgxParameter, *const i8, i32),
++    set_uint: unsafe extern "C" fn(*mut NgxParameter, *const i8, u32),
++    set_double: unsafe extern "C" fn(*mut NgxParameter, *const i8, f64),
++    set_float: unsafe extern "C" fn(*mut NgxParameter, *const i8, f32),
++    set_ull: unsafe extern "C" fn(*mut NgxParameter, *const i8, u64),
++    get_void: unsafe extern "C" fn(*const NgxParameter, *const i8, *mut *mut c_void) -> NvResult,
++    get_d3d12_resource:
++        unsafe extern "C" fn(*const NgxParameter, *const i8, *mut *mut c_void) -> NvResult,
++    get_d3d11_resource:
++        unsafe extern "C" fn(*const NgxParameter, *const i8, *mut *mut c_void) -> NvResult,
++    get_int: unsafe extern "C" fn(*const NgxParameter, *const i8, *mut i32) -> NvResult,
++    get_uint: unsafe extern "C" fn(*const NgxParameter, *const i8, *mut u32) -> NvResult,
++    get_double: unsafe extern "C" fn(*const NgxParameter, *const i8, *mut f64) -> NvResult,
++    get_float: unsafe extern "C" fn(*const NgxParameter, *const i8, *mut f32) -> NvResult,
++    get_ull: unsafe extern "C" fn(*const NgxParameter, *const i8, *mut u64) -> NvResult,
++    reset: unsafe extern "C" fn(*mut NgxParameter),
++}
++
++impl NgxParameter {
++    #[inline]
++    unsafe fn set_d3d12(this: *mut Self, name: &CStr, res: *mut c_void) {
++        // SAFETY: `this` is an allocated `NVSDK_NGX_Parameter` with a valid vtable.
++        unsafe { ((*(*this).vtable).set_d3d12_resource)(this, name.as_ptr(), res) };
++    }
++
++    #[inline]
++    unsafe fn set_i32(this: *mut Self, name: &CStr, val: i32) {
++        // SAFETY: as above.
++        unsafe { ((*(*this).vtable).set_int)(this, name.as_ptr(), val) };
++    }
++
++    #[inline]
++    unsafe fn set_u32(this: *mut Self, name: &CStr, val: u32) {
++        // SAFETY: as above.
++        unsafe { ((*(*this).vtable).set_uint)(this, name.as_ptr(), val) };
++    }
++
++    #[inline]
++    unsafe fn set_f32(this: *mut Self, name: &CStr, val: f32) {
++        // SAFETY: as above.
++        unsafe { ((*(*this).vtable).set_float)(this, name.as_ptr(), val) };
++    }
++
++    #[inline]
++    unsafe fn reset(this: *mut Self) {
++        // SAFETY: as above.
++        unsafe { ((*(*this).vtable).reset)(this) };
++    }
++
++    #[cfg(test)]
++    #[inline]
++    unsafe fn get_u32(this: *const Self, name: &CStr, out: &mut u32) -> NvResult {
++        unsafe { ((*(*this).vtable).get_uint)(this, name.as_ptr(), out) }
++    }
++
++    #[cfg(test)]
++    #[inline]
++    unsafe fn get_f32(this: *const Self, name: &CStr, out: &mut f32) -> NvResult {
++        unsafe { ((*(*this).vtable).get_float)(this, name.as_ptr(), out) }
++    }
++
++    #[cfg(test)]
++    #[inline]
++    unsafe fn get_i32(this: *const Self, name: &CStr, out: &mut i32) -> NvResult {
++        unsafe { ((*(*this).vtable).get_int)(this, name.as_ptr(), out) }
++    }
++}
++
++type Farproc = unsafe extern "system" fn() -> isize;
++type NgxInit = unsafe extern "C" fn(u64, *const u16, *mut c_void, *const c_void, u32) -> NvResult;
++type NgxAllocateParameters = unsafe extern "C" fn(*mut *mut NgxParameter) -> NvResult;
++type NgxDestroyParameters = unsafe extern "C" fn(*mut NgxParameter) -> NvResult;
++type NgxCreateFeature =
++    unsafe extern "C" fn(*mut c_void, u32, *mut NgxParameter, *mut *mut c_void) -> NvResult;
++type NgxEvaluateFeature =
++    unsafe extern "C" fn(*mut c_void, *const c_void, *const NgxParameter, *const c_void) -> NvResult;
++type NgxReleaseFeature = unsafe extern "C" fn(*mut c_void) -> NvResult;
++
++struct NgxApi {
++    init: NgxInit,
++    allocate_parameters: NgxAllocateParameters,
++    destroy_parameters: NgxDestroyParameters,
++    create_feature: NgxCreateFeature,
++    evaluate_feature: NgxEvaluateFeature,
++    release_feature: NgxReleaseFeature,
++}
++
++// SAFETY: function pointers resolved from a permanently loaded DLL.
++unsafe impl Send for NgxApi {}
++// SAFETY: as above.
++unsafe impl Sync for NgxApi {}
++
++fn api() -> Option<&'static NgxApi> {
++    static API: OnceLock<Option<NgxApi>> = OnceLock::new();
++    API.get_or_init(|| {
++        // SAFETY: NUL-terminated static wide string; module stays loaded for process lifetime.
++        let module = unsafe { LoadLibraryW(w!("nvngx.dll")) }.ok()?;
++        let get = |name: &[u8]| {
++            // SAFETY: loaded module and NUL-terminated ASCII export name.
++            unsafe { GetProcAddress(module, PCSTR(name.as_ptr())) }
++        };
++        // SAFETY: exact exported D3D12 NGX signatures from `nvngx-on-metalfx.dll`.
++        unsafe {
++            Some(NgxApi {
++                init: std::mem::transmute::<Farproc, NgxInit>(get(b"NVSDK_NGX_D3D12_Init\0")?),
++                allocate_parameters: std::mem::transmute::<Farproc, NgxAllocateParameters>(get(
++                    b"NVSDK_NGX_D3D12_AllocateParameters\0",
++                )?),
++                destroy_parameters: std::mem::transmute::<Farproc, NgxDestroyParameters>(get(
++                    b"NVSDK_NGX_D3D12_DestroyParameters\0",
++                )?),
++                create_feature: std::mem::transmute::<Farproc, NgxCreateFeature>(get(
++                    b"NVSDK_NGX_D3D12_CreateFeature\0",
++                )?),
++                evaluate_feature: std::mem::transmute::<Farproc, NgxEvaluateFeature>(get(
++                    b"NVSDK_NGX_D3D12_EvaluateFeature\0",
++                )?),
++                release_feature: std::mem::transmute::<Farproc, NgxReleaseFeature>(get(
++                    b"NVSDK_NGX_D3D12_ReleaseFeature\0",
++                )?),
++            })
++        }
++    })
++    .as_ref()
++}
++
++/// Whether the user asked for `VICTORY_FFX_METALFX=1`.
++pub(super) fn requested() -> bool {
++    std::env::var_os("VICTORY_FFX_METALFX").is_some_and(|v| v != "0")
++}
++
++/// Whether D3DMetal 4 (Metal 4 / `MTL4FXTemporalScaler`) is not explicitly disabled.
++fn mtl4_allowed() -> bool {
++    std::env::var_os("D3DM_MTL4").is_none_or(|v| v != "0")
++}
++
++/// Whether native Apple MetalFX 4 Temporal upscaling is active.
++/// Gracefully returns `false` on non-Darwin, `D3DM_MTL4=0`, or if `nvngx.dll`
++/// cannot be loaded.
++pub(super) fn enabled() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| {
++        if !requested() {
++            return false;
++        }
++        if !crate::mac::is_darwin() {
++            tracing::warn!("ffx: VICTORY_FFX_METALFX=1 ignored outside macOS Wine/D3DMetal");
++            return false;
++        }
++        if !mtl4_allowed() {
++            tracing::warn!("ffx: VICTORY_FFX_METALFX=1 ignored because D3DM_MTL4=0");
++            return false;
++        }
++        if api().is_none() {
++            tracing::warn!(
++                "ffx: VICTORY_FFX_METALFX=1 requested but nvngx.dll could not be loaded \
++                 (verify GPTK 4 overlay nvngx.dll/nvngx.so symlinks and WINEDLLOVERRIDES nvngx=b); \
++                 falling back"
++            );
++            return false;
++        }
++        tracing::info!(
++            "ffx: Apple MetalFX 4 Temporal backend active (VICTORY_FFX_METALFX=1 via nvngx.dll)"
++        );
++        true
++    })
++}
++
++/// Initializes NGX once for the host D3D12 device.
++fn ensure_initialized(device: *mut c_void) -> bool {
++    static INIT: OnceLock<bool> = OnceLock::new();
++    *INIT.get_or_init(|| {
++        let Some(api) = api() else { return false };
++        let path = w!(".");
++        // SAFETY: `device` is the live host `ID3D12Device*`, `path` is NUL-terminated UTF-16.
++        let r = unsafe {
++            (api.init)(
++                VICTORY_NGX_APP_ID,
++                path.as_ptr(),
++                device,
++                std::ptr::null(),
++                NVSDK_NGX_VERSION_API,
++            )
++        };
++        let ok = ngx_succeeded(r);
++        if ok {
++            tracing::info!(result = format_args!("{r:#x}"), "ffx/metalfx: NVSDK_NGX_D3D12_Init succeeded");
++        } else {
++            tracing::error!(result = format_args!("{r:#x}"), "ffx/metalfx: NVSDK_NGX_D3D12_Init failed");
++        }
++        ok
++    })
++}
++
++/// Maps FidelityFX `ffxCreateContextDescUpscale.flags` to NGX
++/// `DLSS.Feature.Create.Flags`.
++///
++/// Note the inverted polarity of bit 1: FFX bit 1 means display-resolution MVs,
++/// whereas NGX bit 1 (`0x02`) means low-resolution (render-resolution) MVs.
++pub(super) fn map_create_flags(ffx_flags: u32) -> i32 {
++    let mut ngx = 0i32;
++    if ffx_flags & FFX_FLAG_HDR != 0 {
++        ngx |= NGX_FLAG_IS_HDR;
++    }
++    if ffx_flags & FFX_FLAG_DISPLAY_RES_MV == 0 {
++        ngx |= NGX_FLAG_MV_LOW_RES;
++    }
++    if ffx_flags & FFX_FLAG_MV_JITTERED != 0 {
++        ngx |= NGX_FLAG_MV_JITTERED;
++    }
++    if ffx_flags & FFX_FLAG_DEPTH_INVERTED != 0 {
++        ngx |= NGX_FLAG_DEPTH_INVERTED;
++    }
++    if ffx_flags & FFX_FLAG_AUTO_EXPOSURE != 0 {
++        ngx |= NGX_FLAG_AUTO_EXPOSURE;
++    }
++    ngx
++}
++
++/// Effective `DLSS.Pre.Exposure` value when HDR is enabled without AutoExposure.
++pub(super) fn effective_pre_exposure(ffx_flags: u32, pre_exposure: f32) -> f32 {
++    let is_hdr = ffx_flags & FFX_FLAG_HDR != 0;
++    let auto_exposure = ffx_flags & FFX_FLAG_AUTO_EXPOSURE != 0;
++    if is_hdr && !auto_exposure && pre_exposure.is_finite() && pre_exposure > 0.0 {
++        pre_exposure
++    } else {
++        1.0
++    }
++}
++
++/// Recommended jitter phase count: `ceil(8 * (display_w / render_w)^2)`.
++pub(super) fn jitter_phase_count(render_width: u32, display_width: u32) -> i32 {
++    let rw = f64::from(render_width.max(1));
++    let dw = f64::from(display_width.max(1));
++    let ratio = dw / rw;
++    let count = (8.0 * ratio * ratio).ceil();
++    if count.is_finite() && count >= 1.0 {
++        (count as i64).min(i64::from(i32::MAX)) as i32
++    } else {
++        8
++    }
++}
++
++/// Halton radical inverse for 1-based `index` in `base`.
++fn halton(mut index: i32, base: i32) -> f32 {
++    let mut f = 1.0f32;
++    let mut r = 0.0f32;
++    let inv_base = 1.0 / base as f32;
++    while index > 0 {
++        f *= inv_base;
++        r += f * (index % base) as f32;
++        index /= base;
++    }
++    r
++}
++
++/// Halton (base 2, base 3) subpixel jitter offset in `(-0.5, +0.5)`.
++pub(super) fn jitter_offset(index: i32, phase_count: i32) -> (f32, f32) {
++    let phases = phase_count.max(1);
++    let i = index.rem_euclid(phases) + 1;
++    (halton(i, 2) - 0.5, halton(i, 3) - 0.5)
++}
++
++/// Optional sign multiplier for jitter offset (`VICTORY_METALFX_JITTER_SIGN=1|-1`,
++/// default `-1.0` or `1.0`; calibrated against live multi-frame captures).
++fn jitter_sign() -> f32 {
++    static SIGN: OnceLock<f32> = OnceLock::new();
++    *SIGN.get_or_init(|| parse_sign_env("VICTORY_METALFX_JITTER_SIGN", 1.0))
++}
++
++/// Optional sign multiplier for motion-vector scale (`VICTORY_METALFX_MV_SIGN=1|-1`,
++/// default `1.0`).
++fn mv_sign() -> f32 {
++    static SIGN: OnceLock<f32> = OnceLock::new();
++    *SIGN.get_or_init(|| parse_sign_env("VICTORY_METALFX_MV_SIGN", 1.0))
++}
++
++fn parse_sign_env(name: &str, default: f32) -> f32 {
++    match std::env::var(name).ok().as_deref().map(str::trim) {
++        Some("-1" | "-1.0" | "flip" | "neg") => -1.0,
++        Some("1" | "+1" | "1.0" | "pos") => 1.0,
++        _ => default,
++    }
++}
++
++fn use_reactive_mask() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("VICTORY_METALFX_REACTIVE").is_none_or(|v| v != "0"))
++}
++
++struct State {
++    handle: Option<usize>,
++    eval_params: Option<usize>,
++    created_render: [u32; 2],
++    created_upscale: [u32; 2],
++    failed: bool,
++    first_frame: bool,
++    dispatches: u64,
++}
++
++/// Whether an existing MetalFX scaler created for `created_render` -> `created_upscale`
++/// must be retired and recreated for a dispatch with `render_size` -> `upscale_size`.
++pub(super) fn needs_recreate(
++    created_render: [u32; 2],
++    created_upscale: [u32; 2],
++    render_size: [u32; 2],
++    upscale_size: [u32; 2],
++) -> bool {
++    render_size[0] > created_render[0]
++        || render_size[1] > created_render[1]
++        || upscale_size != created_upscale
++}
++
++/// Deferred destruction wrapper retired via `crate::host::retire` so GPU
++/// command lists referencing the scaler finish before `ReleaseFeature`.
++struct DeferredRelease {
++    handle: Option<usize>,
++    eval_params: Option<usize>,
++}
++
++// SAFETY: NGX feature handle and parameter bag are released once no GPU work or
++// thread references them (after `host::retire` bury lag).
++unsafe impl Send for DeferredRelease {}
++
++impl Drop for DeferredRelease {
++    fn drop(&mut self) {
++        let Some(api) = api() else { return };
++        if let Some(h) = self.handle.take() {
++            // SAFETY: handle created by `NVSDK_NGX_D3D12_CreateFeature`, retired after GPU completion.
++            let r = unsafe { (api.release_feature)(h as *mut c_void) };
++            tracing::info!(
++                result = format_args!("{r:#x}"),
++                "ffx/metalfx: NVSDK_NGX_D3D12_ReleaseFeature"
++            );
++        }
++        if let Some(p) = self.eval_params.take() {
++            // SAFETY: parameter bag allocated by `NVSDK_NGX_D3D12_AllocateParameters`.
++            let _ = unsafe { (api.destroy_parameters)(p as *mut NgxParameter) };
++        }
++    }
++}
++
++pub(super) struct Context {
++    create: CreateUpscale,
++    ngx_flags: i32,
++    /// Tracks the first dispatch chronologically on the title's recording thread
++    /// so parallel `VICTORY_THIN=1` workers cannot flip `Reset=1` onto frame 2.
++    first_recorded: AtomicBool,
++    state: Mutex<State>,
++}
++
++// SAFETY: all mutable NGX state is serialized by `Mutex<State>`.
++unsafe impl Send for Context {}
++// SAFETY: as above.
++unsafe impl Sync for Context {}
++
++impl Drop for Context {
++    fn drop(&mut self) {
++        let state = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
++        let handle = state.handle.take();
++        let eval_params = state.eval_params.take();
++        if handle.is_some() || eval_params.is_some() {
++            crate::host::retire(DeferredRelease {
++                handle,
++                eval_params,
++            });
++        }
++    }
++}
++
++impl Context {
++    pub(super) fn new(create: CreateUpscale, device: *mut c_void) -> Option<Self> {
++        if !ensure_initialized(device) {
++            return None;
++        }
++        let ngx_flags = map_create_flags(create.flags);
++        tracing::info!(
++            max_render = ?create.max_render,
++            max_upscale = ?create.max_upscale,
++            ffx_flags = format_args!("{:#x}", create.flags),
++            ngx_flags = format_args!("{:#x}", ngx_flags),
++            "ffx/metalfx: created MetalFX 4 Temporal context"
++        );
++        Some(Self {
++            create,
++            ngx_flags,
++            first_recorded: AtomicBool::new(true),
++            state: Mutex::new(State {
++                handle: None,
++                eval_params: None,
++                created_render: [0, 0],
++                created_upscale: [0, 0],
++                failed: false,
++                first_frame: true,
++                dispatches: 0,
++            }),
++        })
++    }
++
++    /// Returns `true` exactly once on the first chronological dispatch for this context.
++    pub(super) fn take_first_record(&self) -> bool {
++        self.first_recorded.swap(false, Ordering::AcqRel)
++    }
++
++    /// Whether `evaluate()` will bind the `ExposureTexture` slot (`resources[3]`).
++    pub(super) fn uses_exposure(&self) -> bool {
++        self.create.flags & FFX_FLAG_HDR != 0 && self.create.flags & FFX_FLAG_AUTO_EXPOSURE == 0
++    }
++
++    /// Whether `evaluate()` will bind the reactive mask slot (`resources[4]`).
++    pub(super) fn uses_reactive(&self) -> bool {
++        use_reactive_mask()
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    pub(super) fn evaluate(
++        &self,
++        list: &crate::host::HostList,
++        d: &DispatchUpscale,
++        color: &ID3D12Resource,
++        output: &ID3D12Resource,
++        depth: Option<&ID3D12Resource>,
++        mv: Option<&ID3D12Resource>,
++        exposure: Option<&ID3D12Resource>,
++        reactive: Option<&ID3D12Resource>,
++    ) -> ReturnCode {
++        if d.render_size[0] == 0
++            || d.render_size[1] == 0
++            || d.upscale_size[0] == 0
++            || d.upscale_size[1] == 0
++        {
++            return ERROR_PARAMETER;
++        }
++        let Some(api) = api() else {
++            return ERROR;
++        };
++        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
++        if state.failed {
++            return ERROR;
++        }
++
++        let cmd_list = list.list.as_raw();
++
++        // If a later dispatch exceeds the initial render ceiling or changes output
++        // dimensions without recreating the FFX context, retire the old scaler and
++        // create a new one cleanly.
++        if state.handle.is_some()
++            && needs_recreate(
++                state.created_render,
++                state.created_upscale,
++                d.render_size,
++                d.upscale_size,
++            )
++        {
++            tracing::info!(
++                prev_render = ?state.created_render,
++                prev_upscale = ?state.created_upscale,
++                new_render = ?d.render_size,
++                new_upscale = ?d.upscale_size,
++                "ffx/metalfx: retiring scaler to recreate for updated dimensions"
++            );
++            let old = state.handle.take();
++            crate::host::retire(DeferredRelease {
++                handle: old,
++                eval_params: None,
++            });
++            state.first_frame = true;
++        }
++
++        // Lazy CreateFeature on first dispatch (or after resize).
++        if state.handle.is_none() {
++            let width = if state.created_render[0] == 0 && self.create.max_render[0] != 0 {
++                self.create.max_render[0].max(d.render_size[0])
++            } else {
++                state.created_render[0].max(d.render_size[0])
++            };
++            let height = if state.created_render[1] == 0 && self.create.max_render[1] != 0 {
++                self.create.max_render[1].max(d.render_size[1])
++            } else {
++                state.created_render[1].max(d.render_size[1])
++            };
++            let out_width = d.upscale_size[0];
++            let out_height = d.upscale_size[1];
++
++            let mut create_params: *mut NgxParameter = std::ptr::null_mut();
++            // SAFETY: NGX API initialized; valid out pointer.
++            let alloc_r = unsafe { (api.allocate_parameters)(&mut create_params) };
++            if !ngx_succeeded(alloc_r) || create_params.is_null() {
++                tracing::error!(
++                    result = format_args!("{alloc_r:#x}"),
++                    "ffx/metalfx: NVSDK_NGX_D3D12_AllocateParameters (create) failed"
++                );
++                state.failed = true;
++                return ERROR;
++            }
++            // SAFETY: `create_params` was just allocated by NGX.
++            unsafe {
++                NgxParameter::set_u32(create_params, c"Width", width);
++                NgxParameter::set_u32(create_params, c"Height", height);
++                NgxParameter::set_u32(create_params, c"OutWidth", out_width);
++                NgxParameter::set_u32(create_params, c"OutHeight", out_height);
++                NgxParameter::set_i32(create_params, c"DLSS.Feature.Create.Flags", self.ngx_flags);
++            }
++            let mut handle: *mut c_void = std::ptr::null_mut();
++            // SAFETY: open command list, valid parameters, valid out pointer.
++            let create_r = unsafe {
++                (api.create_feature)(
++                    cmd_list,
++                    NVSDK_NGX_FEATURE_SUPER_SAMPLING,
++                    create_params,
++                    &mut handle,
++                )
++            };
++            // SAFETY: `create_params` no longer needed after `CreateFeature`.
++            unsafe { (api.destroy_parameters)(create_params) };
++            if !ngx_succeeded(create_r) || handle.is_null() {
++                tracing::error!(
++                    result = format_args!("{create_r:#x}"),
++                    width,
++                    height,
++                    out_width,
++                    out_height,
++                    ngx_flags = format_args!("{:#x}", self.ngx_flags),
++                    "ffx/metalfx: NVSDK_NGX_D3D12_CreateFeature failed"
++                );
++                state.failed = true;
++                return ERROR;
++            }
++            if state.eval_params.is_none() {
++                let mut eval_params: *mut NgxParameter = std::ptr::null_mut();
++                // SAFETY: valid out pointer.
++                let eval_alloc_r = unsafe { (api.allocate_parameters)(&mut eval_params) };
++                if !ngx_succeeded(eval_alloc_r) || eval_params.is_null() {
++                    tracing::error!(
++                        result = format_args!("{eval_alloc_r:#x}"),
++                        "ffx/metalfx: NVSDK_NGX_D3D12_AllocateParameters (eval) failed"
++                    );
++                    // SAFETY: handle just created, never used on GPU.
++                    unsafe { (api.release_feature)(handle) };
++                    state.failed = true;
++                    return ERROR;
++                }
++                state.eval_params = Some(eval_params as usize);
++            }
++            state.handle = Some(handle as usize);
++            state.created_render = [width, height];
++            state.created_upscale = [out_width, out_height];
++            tracing::info!(
++                width,
++                height,
++                out_width,
++                out_height,
++                ngx_flags = format_args!("{:#x}", self.ngx_flags),
++                result = format_args!("{create_r:#x}"),
++                "ffx/metalfx: NVSDK_NGX_D3D12_CreateFeature succeeded"
++            );
++        }
++
++        let handle = state.handle.unwrap() as *const c_void;
++        let params = state.eval_params.unwrap() as *mut NgxParameter;
++        let is_hdr = self.create.flags & FFX_FLAG_HDR != 0;
++        let auto_exposure = self.create.flags & FFX_FLAG_AUTO_EXPOSURE != 0;
++        let reset = i32::from(d.reset != 0 || state.first_frame);
++        let jsign = jitter_sign();
++        let mvsign = mv_sign();
++        let jx = d.jitter[0] * jsign;
++        let jy = d.jitter[1] * jsign;
++        let mvx = d.motion_vector_scale[0] * mvsign;
++        let mvy = d.motion_vector_scale[1] * mvsign;
++        let pre_exposure = effective_pre_exposure(self.create.flags, d.pre_exposure);
++        let reactive_used = reactive.filter(|_| use_reactive_mask());
++
++        // SAFETY: `params` is our mutex-protected allocated parameter bag, and all
++        // `ID3D12Resource` pointers are live host resources kept on `list`.
++        unsafe {
++            NgxParameter::reset(params);
++            NgxParameter::set_d3d12(params, c"Color", color.as_raw());
++            NgxParameter::set_d3d12(params, c"Output", output.as_raw());
++            if let Some(tex) = depth {
++                NgxParameter::set_d3d12(params, c"Depth", tex.as_raw());
++            }
++            if let Some(tex) = mv {
++                NgxParameter::set_d3d12(params, c"MotionVectors", tex.as_raw());
++            }
++            if is_hdr && !auto_exposure && let Some(tex) = exposure {
++                NgxParameter::set_d3d12(params, c"ExposureTexture", tex.as_raw());
++            }
++            if let Some(tex) = reactive_used {
++                // macOS >= 26.1 D3DMetal (`reactiveMaskMode() == 2`) reads this key
++                // and ignores `"TransparencyMask"`.
++                NgxParameter::set_d3d12(
++                    params,
++                    c"DLSS.Input.Bias.Current.Color.Mask",
++                    tex.as_raw(),
++                );
++            }
++            NgxParameter::set_f32(params, c"Jitter.Offset.X", jx);
++            NgxParameter::set_f32(params, c"Jitter.Offset.Y", jy);
++            NgxParameter::set_f32(params, c"MV.Scale.X", mvx);
++            NgxParameter::set_f32(params, c"MV.Scale.Y", mvy);
++            NgxParameter::set_u32(params, c"DLSS.Render.Subrect.Dimensions.Width", d.render_size[0]);
++            NgxParameter::set_u32(
++                params,
++                c"DLSS.Render.Subrect.Dimensions.Height",
++                d.render_size[1],
++            );
++            if is_hdr && !auto_exposure {
++                NgxParameter::set_f32(params, c"DLSS.Pre.Exposure", pre_exposure);
++            }
++            NgxParameter::set_i32(params, c"Reset", reset);
++        }
++
++        // SAFETY: open command list, valid feature handle, populated parameters.
++        let r = unsafe { (api.evaluate_feature)(cmd_list, handle, params, std::ptr::null()) };
++        state.dispatches += 1;
++        let dispatch_n = state.dispatches;
++
++        static TOTAL_DISPATCHES: AtomicU64 = AtomicU64::new(0);
++        let global_n = TOTAL_DISPATCHES.fetch_add(1, Ordering::Relaxed) + 1;
++
++        if !ngx_succeeded(r) {
++            if dispatch_n <= 5 || dispatch_n.is_power_of_two() {
++                tracing::error!(
++                    dispatch_n,
++                    result = format_args!("{r:#x}"),
++                    render = ?d.render_size,
++                    upscale = ?d.upscale_size,
++                    "ffx/metalfx: NVSDK_NGX_D3D12_EvaluateFeature failed"
++                );
++            }
++            return ERROR;
++        }
++
++        state.first_frame = false;
++
++        if global_n == 1 {
++            // SAFETY: live D3D12 resources; GetDesc is a plain query.
++            let fmt = |res: Option<&ID3D12Resource>| -> (i32, u64, u32) {
++                res.map_or((0, 0, 0), |t| {
++                    let desc = unsafe { t.GetDesc() };
++                    (desc.Format.0, desc.Width, desc.Height)
++                })
++            };
++            tracing::info!(
++                result = format_args!("{r:#x}"),
++                render = ?d.render_size,
++                upscale = ?d.upscale_size,
++                jitter = ?[jx, jy],
++                mv_scale = ?[mvx, mvy],
++                pre_exposure = d.pre_exposure,
++                reset,
++                dispatch_flags = format_args!("{:#x}", d.flags),
++                sharpening = d.sharpening != 0,
++                sharpness = d.sharpness,
++                color = ?fmt(Some(color)),
++                depth = ?fmt(depth),
++                mv = ?fmt(mv),
++                exposure = ?fmt(exposure),
++                reactive = ?fmt(reactive_used),
++                output = ?fmt(Some(output)),
++                "ffx/metalfx: first MetalFX 4 Temporal EvaluateFeature succeeded"
++            );
++        } else if global_n <= 6 {
++            tracing::info!(
++                frame = global_n,
++                jitter = ?[jx, jy],
++                raw_jitter = ?d.jitter,
++                mv_scale = ?[mvx, mvy],
++                render = ?d.render_size,
++                reset,
++                pre_exposure = d.pre_exposure,
++                "ffx/metalfx: dispatch sample"
++            );
++        }
++
++        OK
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn jitter_phase_count_matches_fsr_formula() {
++        // 1080p Quality (2/3 -> 1.5x): ceil(8 * 1.5^2) = 18
++        assert_eq!(jitter_phase_count(1280, 1920), 18);
++        // 1080p Performance (0.5 -> 2.0x): ceil(8 * 2^2) = 32
++        assert_eq!(jitter_phase_count(960, 1920), 32);
++        // 4K @ 0.35 (1344 -> 3840): ceil(8 * (3840/1344)^2) = ceil(65.306) = 66
++        assert_eq!(jitter_phase_count(1344, 3840), 66);
++        // Native 1x: 8
++        assert_eq!(jitter_phase_count(1920, 1920), 8);
++        // Degenerate zero inputs never panic or return < 1.
++        assert!(jitter_phase_count(0, 1920) >= 1);
++        assert!(jitter_phase_count(1280, 0) >= 1);
++    }
++
++    #[test]
++    fn jitter_offset_halton_in_bounds_and_wraps() {
++        let (x0, y0) = jitter_offset(0, 18);
++        assert!((x0 - 0.0).abs() < 1e-6, "x0={x0}");
++        assert!((y0 - (1.0 / 3.0 - 0.5)).abs() < 1e-6, "y0={y0}");
++        for i in -36..72 {
++            let (x, y) = jitter_offset(i, 18);
++            assert!(x > -0.5 && x < 0.5, "x out of range at {i}: {x}");
++            assert!(y > -0.5 && y < 0.5, "y out of range at {i}: {y}");
++            assert_eq!(jitter_offset(i, 18), jitter_offset(i + 18, 18));
++        }
++        // Phase count 0 clamps to 1 without panic.
++        assert_eq!(jitter_offset(5, 0), jitter_offset(0, 1));
++    }
++
++    #[test]
++    fn create_flags_map_polarity_and_bits() {
++        // GTA VI default flags = 41 = HDR | DEPTH_INVERTED | AUTO_EXPOSURE (low-res MVs).
++        assert_eq!(
++            map_create_flags(41),
++            NGX_FLAG_IS_HDR | NGX_FLAG_MV_LOW_RES | NGX_FLAG_DEPTH_INVERTED | NGX_FLAG_AUTO_EXPOSURE
++        );
++        // Display-resolution MVs clear NGX_FLAG_MV_LOW_RES.
++        assert_eq!(map_create_flags(FFX_FLAG_DISPLAY_RES_MV), 0);
++        // Low-res + jittered MVs set both NGX_FLAG_MV_LOW_RES and NGX_FLAG_MV_JITTERED.
++        assert_eq!(
++            map_create_flags(FFX_FLAG_MV_JITTERED),
++            NGX_FLAG_MV_LOW_RES | NGX_FLAG_MV_JITTERED
++        );
++    }
++
++    #[test]
++    fn pre_exposure_guards_invalid_values() {
++        let hdr_manual = FFX_FLAG_HDR;
++        assert_eq!(effective_pre_exposure(hdr_manual, 2.5), 2.5);
++        assert_eq!(effective_pre_exposure(hdr_manual, 0.0), 1.0);
++        assert_eq!(effective_pre_exposure(hdr_manual, -1.0), 1.0);
++        assert_eq!(effective_pre_exposure(hdr_manual, f32::NAN), 1.0);
++        assert_eq!(effective_pre_exposure(hdr_manual, f32::INFINITY), 1.0);
++        // Auto-exposure or SDR returns neutral 1.0.
++        assert_eq!(effective_pre_exposure(FFX_FLAG_HDR | FFX_FLAG_AUTO_EXPOSURE, 3.0), 1.0);
++        assert_eq!(effective_pre_exposure(0, 3.0), 1.0);
++    }
++
++    #[test]
++    fn needs_recreate_detects_growth_and_upscale_change() {
++        // Shrinking render_size within created ceiling does NOT trigger recreate (dynamic res).
++        assert!(!needs_recreate([1280, 720], [1920, 1080], [960, 540], [1920, 1080]));
++        assert!(!needs_recreate([1280, 720], [1920, 1080], [1280, 720], [1920, 1080]));
++        // Exceeding render ceiling DOES trigger recreate.
++        assert!(needs_recreate([1280, 720], [1920, 1080], [1286, 720], [1920, 1080]));
++        assert!(needs_recreate([1280, 720], [1920, 1080], [1280, 724], [1920, 1080]));
++        // Changing output dimensions DOES trigger recreate.
++        assert!(needs_recreate([1280, 720], [1920, 1080], [1280, 720], [2560, 1440]));
++        assert!(needs_recreate([1280, 720], [1920, 1080], [1280, 720], [1280, 720]));
++    }
++
++    /// Live Wine + GPTK 4 ABI test: if `nvngx.dll` is loadable on this host,
++    /// verifies `NVSDK_NGX_D3D12_Init`, `AllocateParameters`, vtable slot round-trips
++    /// (`Set_UInt`/`Get_UInt`, `Set_Float`/`Get_Float`, `Set_Int`/`Get_Int`, `Reset`),
++    /// and `DestroyParameters`.
++    #[test]
++    fn ngx_parameter_vtable_round_trip_when_available() {
++        let Some(ngx) = api() else {
++            eprintln!("ngx_parameter_vtable_round_trip_when_available: nvngx.dll not available, skipping");
++            return;
++        };
++        let Some(host) = crate::host::host() else {
++            return;
++        };
++        if !mtl4_allowed() {
++            return;
++        }
++        assert!(ensure_initialized(host.device.as_raw()));
++        let mut params: *mut NgxParameter = std::ptr::null_mut();
++        // SAFETY: NGX initialized above; valid out pointer.
++        let r = unsafe { (ngx.allocate_parameters)(&mut params) };
++        assert!(ngx_succeeded(r), "AllocateParameters failed: {r:#x}");
++        assert!(!params.is_null());
++        // SAFETY: `params` is a live `NVSDK_NGX_Parameter` returned by `nvngx.dll`.
++        unsafe {
++            NgxParameter::set_u32(params, c"Width", 1280);
++            NgxParameter::set_i32(params, c"Reset", 1);
++            NgxParameter::set_f32(params, c"Jitter.Offset.X", -0.25);
++
++            let mut w = 0u32;
++            let mut rst = 0i32;
++            let mut jx = 0.0f32;
++            assert!(ngx_succeeded(NgxParameter::get_u32(params, c"Width", &mut w)));
++            assert!(ngx_succeeded(NgxParameter::get_i32(params, c"Reset", &mut rst)));
++            assert!(ngx_succeeded(NgxParameter::get_f32(params, c"Jitter.Offset.X", &mut jx)));
++            assert_eq!(w, 1280);
++            assert_eq!(rst, 1);
++            assert!((jx - -0.25).abs() < 1e-6);
++
++            NgxParameter::reset(params);
++            let _ = (ngx.destroy_parameters)(params);
++        }
++    }
++
++    /// Live end-to-end MetalFX 4 Temporal GPU test under Wine + GPTK 4:
++    /// exercises `CreateFeature`, `EvaluateFeature` with real Color/Depth/MV/Output
++    /// plus non-null `ExposureTexture` + `DLSS.Pre.Exposure` + reactive mask,
++    /// zero-dimension rejection, dynamic resize (retire + recreate), GPU execution,
++    /// and deferred `ReleaseFeature` teardown.
++    #[test]
++    fn metalfx_live_evaluate_resize_exposure_reactive_and_retire_when_available() {
++        use windows::Win32::Graphics::Direct3D12::*;
++        use windows::Win32::Graphics::Dxgi::Common::*;
++
++        if !crate::mac::is_darwin() || !mtl4_allowed() || api().is_none() {
++            return;
++        }
++        let Some(host) = crate::host::host() else {
++            return;
++        };
++        let make_tex = |w: u64, h: u32, fmt: DXGI_FORMAT, flags: D3D12_RESOURCE_FLAGS, init: D3D12_RESOURCE_STATES| {
++            let mut res: Option<ID3D12Resource> = None;
++            let heap = D3D12_HEAP_PROPERTIES {
++                Type: D3D12_HEAP_TYPE_DEFAULT,
++                ..Default::default()
++            };
++            let desc = D3D12_RESOURCE_DESC {
++                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
++                Width: w,
++                Height: h,
++                DepthOrArraySize: 1,
++                MipLevels: 1,
++                Format: fmt,
++                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
++                Flags: flags,
++                ..Default::default()
++            };
++            // SAFETY: valid test texture creation on host device.
++            unsafe {
++                host.device
++                    .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, init, None, &mut res)
++                    .expect("test texture");
++            }
++            res.unwrap()
++        };
++
++        let create = CreateUpscale {
++            kind: super::super::CREATE_UPSCALE,
++            next: std::ptr::null_mut(),
++            flags: FFX_FLAG_HDR | FFX_FLAG_DEPTH_INVERTED,
++            max_render: [128, 72],
++            max_upscale: [192, 108],
++            message: std::ptr::null(),
++        };
++        let ctx = Context::new(create, host.device.as_raw()).expect("MetalFX context");
++        assert!(ctx.take_first_record());
++        assert!(!ctx.take_first_record());
++        assert!(ctx.uses_exposure());
++
++        let srv = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
++        let uav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
++        let color1 = make_tex(128, 72, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_FLAG_NONE, srv);
++        let depth1 = make_tex(128, 72, DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_NONE, srv);
++        let mv1 = make_tex(128, 72, DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_NONE, srv);
++        let exposure = make_tex(1, 1, DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_NONE, srv);
++        let reactive1 = make_tex(128, 72, DXGI_FORMAT_R8_UNORM, D3D12_RESOURCE_FLAG_NONE, srv);
++        let out1 = make_tex(192, 108, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, uav);
++
++        let list = host.new_list().expect("host list");
++        // SAFETY: zeroed `DispatchUpscale` is valid POD.
++        let mut d: DispatchUpscale = unsafe { std::mem::zeroed() };
++        // Zero dimensions return ERROR_PARAMETER without poisoning `state.failed`.
++        assert_eq!(
++            ctx.evaluate(&list, &d, &color1, &out1, Some(&depth1), Some(&mv1), Some(&exposure), Some(&reactive1)),
++            ERROR_PARAMETER
++        );
++
++        d.render_size = [128, 72];
++        d.upscale_size = [192, 108];
++        d.motion_vector_scale = [1.0, 1.0];
++        d.pre_exposure = 1.5;
++        d.reset = 1;
++        assert_eq!(
++            ctx.evaluate(&list, &d, &color1, &out1, Some(&depth1), Some(&mv1), Some(&exposure), Some(&reactive1)),
++            OK
++        );
++        list.close();
++        host.execute(&[&list]);
++
++        // Now resize beyond initial max_render & upscale_size to exercise live retire + recreate.
++        let color2 = make_tex(160, 90, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_FLAG_NONE, srv);
++        let depth2 = make_tex(160, 90, DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_NONE, srv);
++        let mv2 = make_tex(160, 90, DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_NONE, srv);
++        let reactive2 = make_tex(160, 90, DXGI_FORMAT_R8_UNORM, D3D12_RESOURCE_FLAG_NONE, srv);
++        let out2 = make_tex(256, 144, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, uav);
++        d.render_size = [160, 90];
++        d.upscale_size = [256, 144];
++        d.reset = 0;
++
++        list.reset();
++        assert_eq!(
++            ctx.evaluate(&list, &d, &color2, &out2, Some(&depth2), Some(&mv2), Some(&exposure), Some(&reactive2)),
++            OK
++        );
++        list.close();
++        host.execute(&[&list]);
++        drop(ctx);
++    }
++}
 diff --git a/crates/victory-gpu/src/ffx/rgb9e5.rs b/crates/victory-gpu/src/ffx/rgb9e5.rs
 index 35d7ecb..c791169 100644
 --- a/crates/victory-gpu/src/ffx/rgb9e5.rs
@@ -6853,7 +9381,7 @@ index 0000000..ab38e5b
 +    }
 +}
 diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
-index f07bb2a..ca3dbf6 100644
+index f07bb2a..0cc2b27 100644
 --- a/crates/victory-gpu/src/host.rs
 +++ b/crates/victory-gpu/src/host.rs
 @@ -113,14 +113,19 @@ pub(crate) fn moment() -> u64 {
@@ -7161,7 +9689,18 @@ index f07bb2a..ca3dbf6 100644
  /// A list is done with `chunks` (it was reset after its submissions ran,
  /// or dropped): kept for the next list, or freed past [`SPARE_MOST`] and
  /// without the pool.
-@@ -2242,18 +2402,23 @@ struct Deferred {
+@@ -2229,6 +2389,10 @@ struct Deferred {
+     /// descriptor heaps): the title may release its objects before it
+     /// submits the list.
+     kept: Vec<windows::core::IUnknown>,
++    /// Arbitrary owned Rust objects (e.g. `Arc<FfxContext>`) whose underlying
++    /// handles are referenced by recorded GPU commands and must stay alive
++    /// until the list has executed and been reset.
++    kept_any: Vec<Box<dyn std::any::Any + Send + Sync>>,
+     /// The pipelines [`HostList::bind_pipeline`] kept, by address.
+     bound: std::collections::HashSet<usize, std::hash::BuildHasherDefault<AddressHash>>,
+     /// Buffer ranges refreshed since the last title copy (host copy,
+@@ -2242,18 +2406,23 @@ struct Deferred {
      /// wrote title memory (source, bytes): its host address.
      filled: std::collections::HashMap<(usize, usize), u64, std::hash::BuildHasherDefault<AddressHash>>,
      /// Textures whose contents the list brings up to date.
@@ -7192,7 +9731,7 @@ index f07bb2a..ca3dbf6 100644
      /// Title textures of the kinds copied back ([`crate::texback`]) that
      /// the list's shaders write, copied when the list closes.
      back_wanted: Vec<crate::texback::Target>,
-@@ -3079,7 +3244,7 @@ pub(crate) fn joinable<'a>(ahead: impl Iterator<Item = &'a HostList>, next: &[&H
+@@ -3079,7 +3248,7 @@ pub(crate) fn joinable<'a>(ahead: impl Iterator<Item = &'a HostList>, next: &[&H
      for list in &ahead {
          let deferred = list.deferred();
          written.extend(deferred.writes.iter().map(|&(at, _, bytes)| (at, at + bytes)));
@@ -7201,7 +9740,7 @@ index f07bb2a..ca3dbf6 100644
      }
      let mut joined = Vec::new();
      join_ranges(&mut joined, written);
-@@ -3222,6 +3387,24 @@ fn land() {
+@@ -3222,6 +3391,24 @@ fn land() {
      }
  }
  
@@ -7226,7 +9765,7 @@ index f07bb2a..ca3dbf6 100644
  /// The thread that settles the flights once the card has run them all
  /// ([`late`]): without it a bottom-of-pipe write would reach the title only
  /// at the next call that settles, and a title thread that polls such a
-@@ -3238,7 +3421,7 @@ fn late_helper() {
+@@ -3238,7 +3425,7 @@ fn late_helper() {
          return;
      };
      loop {
@@ -7235,7 +9774,7 @@ index f07bb2a..ca3dbf6 100644
              let mut line = line();
              loop {
                  if line.poke {
-@@ -3247,12 +3430,23 @@ fn late_helper() {
+@@ -3247,12 +3434,23 @@ fn late_helper() {
                  }
                  // (With the relay the flights are another thread's.)
                  if !relay() && !line.line.is_empty() && !line.settling {
@@ -7261,7 +9800,7 @@ index f07bb2a..ca3dbf6 100644
              let mut helping = crate::timeline::span("helper: landed lists reset and given back");
              land();
              helping.next("helper: looking at what queues hold");
-@@ -3261,22 +3455,144 @@ fn late_helper() {
+@@ -3261,22 +3459,144 @@ fn late_helper() {
          };
          // The card first, without the submission lock: the submitting
          // thread prepares and sends meanwhile.
@@ -7417,7 +9956,7 @@ index f07bb2a..ca3dbf6 100644
          }
          land();
          crate::queue::release_held(false);
-@@ -3816,36 +4132,67 @@ fn read_backs(list: &HostList) {
+@@ -3816,36 +4136,67 @@ fn read_backs(list: &HostList) {
      for back in &list.deferred().texture_backs {
          crate::texback::land(back);
      }
@@ -7505,7 +10044,7 @@ index f07bb2a..ca3dbf6 100644
  /// After the card ran what declared `back`: what shaders wrote there goes
  /// into title memory, and the ranges are done with.
  fn hand_back(back: &[Declared]) {
-@@ -4059,9 +4406,12 @@ impl Host {
+@@ -4059,9 +4410,12 @@ impl Host {
              Ok(HostList {
                  allocator,
                  list,
@@ -7518,7 +10057,7 @@ index f07bb2a..ca3dbf6 100644
                  twins: Mutex::default(),
                  prelude,
                  pipelines,
-@@ -4073,7 +4423,14 @@ impl Host {
+@@ -4073,7 +4427,14 @@ impl Host {
                  batch_args: Mutex::default(),
                  coming: Mutex::default(),
                  epoch: std::sync::atomic::AtomicU64::new(next_epoch()),
@@ -7533,7 +10072,7 @@ index f07bb2a..ca3dbf6 100644
                  #[cfg(feature = "diagnostics")]
                  notes,
                  #[cfg(feature = "diagnostics")]
-@@ -4191,7 +4548,13 @@ impl Host {
+@@ -4191,7 +4552,13 @@ impl Host {
      /// `relay`).
      /// `picked`: ranges that may be written too, and ranges to look at
      /// (`crate::picked`).
@@ -7548,7 +10087,7 @@ index f07bb2a..ca3dbf6 100644
          use std::sync::Arc;
          if !crate::shadow::cards() {
              return None;
-@@ -4292,6 +4655,7 @@ impl Host {
+@@ -4292,6 +4659,7 @@ impl Host {
                      list.SetComputeRootSignature(&work.root);
                      list.SetPipelineState(&work.pso);
                      list.SetComputeRootUnorderedAccessView(3, work.differs.0.GetGPUVirtualAddress());
@@ -7556,7 +10095,7 @@ index f07bb2a..ca3dbf6 100644
                      for (shadow, ranges) in &dirty {
                          let (Some((_, Some(before), _)), size) = (shadow.card_sides(), shadow.card_hash_size()) else {
                              continue;
-@@ -4323,12 +4687,52 @@ impl Host {
+@@ -4323,12 +4691,52 @@ impl Host {
                          let runs = if joins { crate::shadow::joined_piece_runs(runs) } else { runs };
                          CARD_PASSES[0].fetch_add(runs.len() as u64, Ordering::Relaxed);
                          CARD_PASSES[1].fetch_add(runs.iter().map(|r| u64::from(r.pieces)).sum::<u64>(), Ordering::Relaxed);
@@ -7610,7 +10149,7 @@ index f07bb2a..ca3dbf6 100644
                      Ok(())
                  })()
              };
-@@ -4682,6 +5086,7 @@ impl Host {
+@@ -4682,6 +5090,7 @@ impl Host {
                  let lists = [Some(list.cast::<ID3D12CommandList>()?)];
                  let _fetching = crate::timeline::span("landing: fetching pieces");
                  if let Some(queue) = &copy_queue {
@@ -7618,7 +10157,7 @@ index f07bb2a..ca3dbf6 100644
                      queue.ExecuteCommandLists(&lists);
                      queue.Signal(&fence, sent)?;
                      meanwhile();
-@@ -4694,6 +5099,7 @@ impl Host {
+@@ -4694,6 +5103,7 @@ impl Host {
                  // In the order of the queue: the sends of title bytes so
                  // far are ahead of this fetch, every later one behind it.
                  let order = QUEUE_ORDER.lock().unwrap_or_else(|e| e.into_inner());
@@ -7626,7 +10165,7 @@ index f07bb2a..ca3dbf6 100644
                  self.queue.ExecuteCommandLists(&lists);
                  let after = *order;
                  drop(order);
-@@ -4859,6 +5265,9 @@ impl Host {
+@@ -4859,6 +5269,9 @@ impl Host {
                      for &i in &flight.order {
                          read_backs(flight.lists[i].host());
                      }
@@ -7636,7 +10175,7 @@ index f07bb2a..ca3dbf6 100644
                      if let Some(card) = flight.card {
                          self.card_done(card);
                      }
-@@ -4985,6 +5394,7 @@ impl Host {
+@@ -4985,6 +5398,7 @@ impl Host {
                          list.CopyBufferRegion(fetched, at, &plan.ranges[i].shadow.buffer, lo as u64, (hi - lo) as u64);
                      }
                      list.Close()?;
@@ -7644,7 +10183,7 @@ index f07bb2a..ca3dbf6 100644
                      self.queue.ExecuteCommandLists(&[Some(list.cast()?)]);
                      self.card_sent();
                      *submitted += 1;
-@@ -5329,6 +5739,9 @@ impl Host {
+@@ -5329,6 +5743,9 @@ impl Host {
                          for &i in &flight.order {
                              read_backs(flight.lists[i].host());
                          }
@@ -7654,7 +10193,7 @@ index f07bb2a..ca3dbf6 100644
                          if let Some(card) = flight.card {
                              self.card_done(card);
                          }
-@@ -5441,8 +5854,12 @@ impl Host {
+@@ -5441,8 +5858,12 @@ impl Host {
          #[cfg(feature = "diagnostics")]
          ahead.part(13);
          // Descriptors the title copied into placed heaps directly, before
@@ -7669,7 +10208,7 @@ index f07bb2a..ca3dbf6 100644
          // That list runs first, and is one of the submission's from here on.
          let with: Vec<&HostList>;
          let runs = match &own {
-@@ -5549,7 +5966,7 @@ impl Host {
+@@ -5549,7 +5970,7 @@ impl Host {
          let air = line().written.clone();
          stage.next("submit: refreshes ahead of writes");
          if refresh_front() {
@@ -7678,7 +10217,7 @@ index f07bb2a..ca3dbf6 100644
          } else if ahead_of_writes() {
              batch.refresh_ahead(runs, |list, i| own.as_ref().is_some_and(|own| own.takes(list, i)));
          }
-@@ -5562,6 +5979,8 @@ impl Host {
+@@ -5562,6 +5983,8 @@ impl Host {
              }
              lists.push(list.list.cast().ok());
          }
@@ -7687,7 +10226,7 @@ index f07bb2a..ca3dbf6 100644
          batch.fill();
          stage.next("submit: the last refreshes");
          batch.flush();
-@@ -5597,8 +6016,22 @@ impl Host {
+@@ -5597,8 +6020,22 @@ impl Host {
          for (shadow, at, len) in &picked.written {
              shadow.writing(*at, *len);
          }
@@ -7711,7 +10250,7 @@ index f07bb2a..ca3dbf6 100644
          // The sends are taken: from here on the references hold what the
          // copies in the lists put.
          for (shadow, at, bytes) in batch.placed.drain(..) {
-@@ -5626,6 +6059,7 @@ impl Host {
+@@ -5626,6 +6063,7 @@ impl Host {
              lists.insert(0, Some(ahead));
              lists.push(Some(behind));
              firsts.iter_mut().for_each(|first| *first += 1);
@@ -7719,7 +10258,7 @@ index f07bb2a..ca3dbf6 100644
          }
          #[cfg(feature = "diagnostics")]
          let sending = crate::timeline::ticks();
-@@ -5636,18 +6070,172 @@ impl Host {
+@@ -5636,18 +6074,172 @@ impl Host {
                  lists.insert(0, Some(front));
                  lists.push(Some(behind));
                  firsts.iter_mut().for_each(|first| *first += 1);
@@ -7901,7 +10440,7 @@ index f07bb2a..ca3dbf6 100644
                  }
                  self.queue.Signal(&self.fence, *submitted)
              };
-@@ -5701,6 +6289,7 @@ impl Host {
+@@ -5701,6 +6293,7 @@ impl Host {
              let started = std::time::Instant::now();
              // SAFETY: closed lists; the fence and event are ours.
              unsafe {
@@ -7909,7 +10448,7 @@ index f07bb2a..ca3dbf6 100644
                  #[cfg(feature = "diagnostics")]
                  let bracket = crate::timeline::metal::start();
                  self.queue.ExecuteCommandLists(group);
-@@ -5755,6 +6344,24 @@ impl Host {
+@@ -5755,6 +6348,24 @@ impl Host {
          FINISHED.store(this_submission, Ordering::Release);
          bury(this_submission);
          let gpu = prepared.elapsed();
@@ -7934,7 +10473,7 @@ index f07bb2a..ca3dbf6 100644
          SUBMISSION_US[0].fetch_add((prepared - started).as_micros() as u64, Ordering::Relaxed);
          SUBMISSION_US[1].fetch_add(gpu.as_micros() as u64, Ordering::Relaxed);
          #[cfg(feature = "diagnostics")]
-@@ -5822,6 +6429,9 @@ impl Host {
+@@ -5822,6 +6433,9 @@ impl Host {
                  what.write(at as *mut u8, bytes);
              }
          }
@@ -7944,7 +10483,7 @@ index f07bb2a..ca3dbf6 100644
          self.log_messages();
          submitting(0, 0);
          #[cfg(feature = "diagnostics")]
-@@ -6055,7 +6665,89 @@ impl Host {
+@@ -6055,7 +6669,89 @@ impl Host {
      }
  }
  
@@ -8034,17 +10573,55 @@ index f07bb2a..ca3dbf6 100644
      /// The timestamp heap and its read-back buffer (diagnostics, timing on).
      #[cfg(feature = "diagnostics")]
      fn stamps(&self) -> Option<&(ID3D12QueryHeap, ID3D12Resource)> {
-@@ -6132,6 +6824,166 @@ impl HostList {
+@@ -6132,51 +6828,212 @@ impl HostList {
          times
      }
  
+-    pub(crate) fn close(&self) {
+-        let _closing = crate::timeline::span("closing a host list");
+-        self.twins_to_depth();
+-        self.textures_back();
+-        let scratch = self.indirect_args.lock().unwrap_or_else(|e| e.into_inner()).clone();
+-        if let Some((scratch, _)) = scratch {
+-            self.indirect_common(&scratch);
+-        }
+-        self.batches_common();
+-        self.card_budget_out();
+-        self.take_coming();
+-        #[cfg(feature = "diagnostics")]
+-        if let Some((heap, back)) = self.stamps() {
+-            let count = (self.notes.lock().unwrap_or_else(|e| e.into_inner()).len() as u32).min(STAMPS - 1);
+-            // SAFETY: an open list, our heap and read-back buffer.
+-            unsafe {
+-                self.list.EndQuery(heap, D3D12_QUERY_TYPE_TIMESTAMP, count);
+-                self.list.ResolveQueryData(heap, D3D12_QUERY_TYPE_TIMESTAMP, 0, count + 1, back, 0);
+-            }
+-        }
+-        // SAFETY: our list.
+-        if let Err(e) = unsafe { self.list.Close() } {
+-            fail(format_args!(
+-                "a host command list did not close ({e}): a command recorded into it was invalid"
+-            ));
+-        }
+-    }
+-
+-    /// `work` finds, on a thread of ours, refreshes that belong at this
+-    /// place among the list's steps; they are there when the list is closed.
+-    pub(crate) fn refreshes_coming(&self, work: impl FnOnce() -> Vec<aside::Refresh> + Send + 'static) {
+-        self.take_coming();
+-        let at = self.deferred().copies.len();
+-        let coming = aside::begin(work);
+-        *self.coming.lock().unwrap_or_else(|e| e.into_inner()) = Some((at, coming));
 +    /// Buffers a single resource barrier for batching/coalescing before the
 +    /// next GPU action command (`VICTORY_BARRIER_BATCH`, default on).
 +    #[inline]
 +    pub(crate) fn push_barrier(&self, barrier: D3D12_RESOURCE_BARRIER) {
 +        self.push_barriers(std::slice::from_ref(&barrier));
-+    }
-+
+     }
+ 
+-    /// The refreshes that were still to come are put among the steps.
+-    fn take_coming(&self) {
+-        let Some((at, coming)) = self.coming.lock().unwrap_or_else(|e| e.into_inner()).take() else {
 +    /// Buffers `incoming` barriers for batching/coalescing:
 +    /// - Drops no-op transitions (`StateBefore == StateAfter`).
 +    /// - Within a contiguous transition run (never crossing a UAV or Aliasing
@@ -8054,7 +10631,11 @@ index f07bb2a..ca3dbf6 100644
 +    ///   `UAV(res)` barriers when followed by a global `UAV(None)`).
 +    pub(crate) fn push_barriers(&self, incoming: &[D3D12_RESOURCE_BARRIER]) {
 +        if incoming.is_empty() {
-+            return;
+             return;
+-        };
+-        let found = coming.wait();
+-        let mut deferred = self.deferred();
+-        let at = at.min(deferred.copies.len());
 +        }
 +        if !barrier_batch() {
 +            // SAFETY: open list and live resources.
@@ -8198,18 +10779,56 @@ index f07bb2a..ca3dbf6 100644
 +        self.uses_heap_index.load(Ordering::Acquire)
 +    }
 +
-     pub(crate) fn close(&self) {
-         let _closing = crate::timeline::span("closing a host list");
-         self.twins_to_depth();
-@@ -6142,6 +6994,7 @@ impl HostList {
-         }
-         self.batches_common();
-         self.card_budget_out();
++    pub(crate) fn close(&self) {
++        let _closing = crate::timeline::span("closing a host list");
++        self.twins_to_depth();
++        self.textures_back();
++        let scratch = self.indirect_args.lock().unwrap_or_else(|e| e.into_inner()).clone();
++        if let Some((scratch, _)) = scratch {
++            self.indirect_common(&scratch);
++        }
++        self.batches_common();
++        self.card_budget_out();
 +        self.flush_barriers();
-         self.take_coming();
-         #[cfg(feature = "diagnostics")]
-         if let Some((heap, back)) = self.stamps() {
-@@ -6185,14 +7038,24 @@ impl HostList {
++        self.take_coming();
++        #[cfg(feature = "diagnostics")]
++        if let Some((heap, back)) = self.stamps() {
++            let count = (self.notes.lock().unwrap_or_else(|e| e.into_inner()).len() as u32).min(STAMPS - 1);
++            // SAFETY: an open list, our heap and read-back buffer.
++            unsafe {
++                self.list.EndQuery(heap, D3D12_QUERY_TYPE_TIMESTAMP, count);
++                self.list.ResolveQueryData(heap, D3D12_QUERY_TYPE_TIMESTAMP, 0, count + 1, back, 0);
++            }
++        }
++        // SAFETY: our list.
++        if let Err(e) = unsafe { self.list.Close() } {
++            fail(format_args!(
++                "a host command list did not close ({e}): a command recorded into it was invalid"
++            ));
++        }
++    }
++
++    /// `work` finds, on a thread of ours, refreshes that belong at this
++    /// place among the list's steps; they are there when the list is closed.
++    pub(crate) fn refreshes_coming(&self, work: impl FnOnce() -> Vec<aside::Refresh> + Send + 'static) {
++        self.take_coming();
++        let at = self.deferred().copies.len();
++        let coming = aside::begin(work);
++        *self.coming.lock().unwrap_or_else(|e| e.into_inner()) = Some((at, coming));
++    }
++
++    /// The refreshes that were still to come are put among the steps.
++    fn take_coming(&self) {
++        let Some((at, coming)) = self.coming.lock().unwrap_or_else(|e| e.into_inner()).take() else {
++            return;
++        };
++        let found = coming.wait();
++        let mut deferred = self.deferred();
++        let at = at.min(deferred.copies.len());
+         deferred
+             .copies
+             .splice(at..at, found.into_iter().map(|(shadow, from, to)| Step::Refresh(shadow, from as usize, (to - from) as usize)));
+@@ -6185,14 +7042,24 @@ impl HostList {
      /// Only after the list's last submission finished (every one is waited
      /// for).
      pub(crate) fn reset(&self) {
@@ -8234,7 +10853,7 @@ index f07bb2a..ca3dbf6 100644
          self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
          self.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clear();
          #[cfg(feature = "diagnostics")]
-@@ -6207,6 +7070,7 @@ impl HostList {
+@@ -6207,6 +7074,7 @@ impl HostList {
              if scratch_pool() {
                  give_chunks(std::mem::take(&mut scratch.chunks));
              }
@@ -8242,7 +10861,7 @@ index f07bb2a..ca3dbf6 100644
          }
          // SAFETY: the list is not executing.
          let reset = unsafe {
-@@ -6237,20 +7101,40 @@ impl HostList {
+@@ -6237,20 +7105,40 @@ impl HostList {
      /// list: the host texture and the state it leaves, if that is a change.
      /// The list's first use of a texture records nothing: its prelude brings
      /// the texture there at submission.
@@ -8285,7 +10904,7 @@ index f07bb2a..ca3dbf6 100644
                  self.changed_something();
                  None
              }
-@@ -6289,8 +7173,7 @@ impl HostList {
+@@ -6289,8 +7177,7 @@ impl HostList {
                  D3D12_RESOURCE_STATES(before as i32),
                  D3D12_RESOURCE_STATES(wanted as i32),
              );
@@ -8295,7 +10914,7 @@ index f07bb2a..ca3dbf6 100644
          }
      }
  
-@@ -6376,6 +7259,57 @@ impl HostList {
+@@ -6376,6 +7263,57 @@ impl HostList {
          true
      }
  
@@ -8353,7 +10972,7 @@ index f07bb2a..ca3dbf6 100644
      /// Records the pass that draws the twin of the depth plane of `depth`
      /// into the plane, if `twin` has one, with the moves to the states the
      /// pass needs; the twin is left in the unordered access state. Only
-@@ -6392,6 +7326,8 @@ impl HostList {
+@@ -6392,6 +7330,8 @@ impl HostList {
          let Some(plane) = &twin.plane else { return };
          self.settle(depth, DEPTH_WRITE);
          self.settle(plane, PIXEL_SHADER_RESOURCE);
@@ -8362,7 +10981,7 @@ index f07bb2a..ca3dbf6 100644
          record_plane_pass(&self.list, &depth.texture, &plane.texture);
          self.settle(plane, UNORDERED_ACCESS);
      }
-@@ -6415,6 +7351,8 @@ impl HostList {
+@@ -6415,6 +7355,8 @@ impl HostList {
          };
          self.settle(from, COPY_SOURCE);
          self.settle(to, COPY_DEST);
@@ -8371,7 +10990,7 @@ index f07bb2a..ca3dbf6 100644
          record_twin_copy(&self.list, &depth.texture, twin, colour);
          self.settle(&twin.colour, UNORDERED_ACCESS);
      }
-@@ -6472,12 +7410,32 @@ impl HostList {
+@@ -6472,12 +7414,32 @@ impl HostList {
      fn textures_back(&self) {
          const COPY_SOURCE: u32 = 0x800;
          let wanted = std::mem::take(&mut self.deferred().back_wanted);
@@ -8406,7 +11025,7 @@ index f07bb2a..ca3dbf6 100644
      }
  
      /// The draw or dispatch just prepared is recorded: the twins it writes
-@@ -6674,6 +7632,30 @@ impl HostList {
+@@ -6674,6 +7636,30 @@ impl HostList {
          }
      }
  
@@ -8437,7 +11056,7 @@ index f07bb2a..ca3dbf6 100644
      /// The list binds a pipeline: it and its root signature are kept until
      /// the list is reset, and its name noted, the first time only (a kept
      /// pipeline's address names no other).
-@@ -6792,9 +7774,14 @@ impl HostList {
+@@ -6792,9 +7778,14 @@ impl HostList {
  
      /// A read back: once the list has run, `rows` rows of `row` bytes go
      /// from `buffer` (rows 256-byte pitched, see `PlacedFootprint::host_rows`)
@@ -8455,7 +11074,7 @@ index f07bb2a..ca3dbf6 100644
          self.deferred().backs.push((buffer, dst as usize, [row, rows, pitch]));
      }
  
-@@ -6815,38 +7802,55 @@ impl HostList {
+@@ -6815,38 +7806,55 @@ impl HostList {
          Some((buffer, data))
      }
  
@@ -8526,7 +11145,7 @@ index f07bb2a..ca3dbf6 100644
              (s.current, s.used) = (s.current + 1, 0);
          }
          if s.current == s.chunks.len() {
-@@ -6859,10 +7863,16 @@ impl HostList {
+@@ -6859,10 +7867,16 @@ impl HostList {
              s.chunks.push((chunk, size));
              s.used = 0;
          }
@@ -8547,7 +11166,7 @@ index f07bb2a..ca3dbf6 100644
      }
  
      /// The bytes of scratch chunks the list holds now (after a reset:
-@@ -6942,19 +7952,20 @@ impl HostList {
+@@ -6942,19 +7956,20 @@ impl HostList {
          });
          // SAFETY: an open list; the buffer is the list's own and in the
          // common state at the start of every recording.
@@ -8578,7 +11197,7 @@ index f07bb2a..ca3dbf6 100644
      }
  
      /// Before the list closes, if this recording charged the card's copy
-@@ -6971,19 +7982,21 @@ impl HostList {
+@@ -6971,19 +7986,21 @@ impl HostList {
          };
          // SAFETY: an open list; both buffers are the list's own. The
          // mapped one is promoted from common to the copy destination.
@@ -8610,7 +11229,7 @@ index f07bb2a..ca3dbf6 100644
      }
  
      /// A device-local unordered-access buffer of at least `size` bytes for
-@@ -7046,9 +8059,7 @@ impl HostList {
+@@ -7046,9 +8063,7 @@ impl HostList {
              .map(|b| transition(b, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_COMMON))
              .collect();
          if !barriers.is_empty() {
@@ -8621,7 +11240,7 @@ index f07bb2a..ca3dbf6 100644
          }
      }
  
-@@ -7071,9 +8082,7 @@ impl HostList {
+@@ -7071,9 +8086,7 @@ impl HostList {
              D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
              D3D12_RESOURCE_STATE_COMMON,
          );
@@ -8632,7 +11251,20 @@ index f07bb2a..ca3dbf6 100644
      }
  
      /// The state the list's indirect scratch buffer `scratch` is in at this
-@@ -7115,12 +8124,21 @@ impl HostList {
+@@ -7103,6 +8116,12 @@ impl HostList {
+         }
+     }
+ 
++    /// Keeps an arbitrary owned Rust value alive until the list is reset
++    /// (strictly after any GPU submission of this list completes).
++    pub(crate) fn keep_any(&self, object: impl std::any::Any + Send + Sync + 'static) {
++        self.deferred().kept_any.push(Box::new(object));
++    }
++
+     /// Whether this is the first time since the reset that the list asks
+     /// about `key` (a texture to bring up to date).
+     pub(crate) fn first_use(&self, key: usize) -> bool {
+@@ -7115,12 +8134,21 @@ impl HostList {
          self.deferred().textures.contains(&key)
      }
  
@@ -8658,7 +11290,7 @@ index f07bb2a..ca3dbf6 100644
      }
  
      /// Runs `work` when the list is submitted, in order with its copies.
-@@ -7508,9 +8526,9 @@ struct Batch {
+@@ -7508,9 +8536,9 @@ struct Batch {
      placed: Vec<(std::sync::Arc<crate::shadow::Shadow>, usize, Vec<u8>)>,
      /// Fills not done yet (destination, source, bytes): [`wide_fills`].
      fills: Vec<(usize, usize, usize)>,
@@ -8671,7 +11303,7 @@ index f07bb2a..ca3dbf6 100644
      /// `ahead` holds everything the submission refreshes
      /// ([`Batch::refresh_front`]).
      front: bool,
-@@ -7554,35 +8572,37 @@ fn refresh_front() -> bool {
+@@ -7554,35 +8582,37 @@ fn refresh_front() -> bool {
  /// title's bytes of before either.
  fn front_spans(steps: impl Iterator<Item = Touch>) -> Vec<(usize, usize, usize)> {
      let mut at: ByCopy<usize> = ByCopy::default();
@@ -8720,7 +11352,7 @@ index f07bb2a..ca3dbf6 100644
                  });
                  given[i] = part;
              }
-@@ -7590,7 +8610,25 @@ fn front_spans(steps: impl Iterator<Item = Touch>) -> Vec<(usize, usize, usize)>
+@@ -7590,7 +8620,25 @@ fn front_spans(steps: impl Iterator<Item = Touch>) -> Vec<(usize, usize, usize)>
              Touch::Title | Touch::Nothing => {}
          }
      }
@@ -8747,7 +11379,7 @@ index f07bb2a..ca3dbf6 100644
      spans
  }
  
-@@ -7738,7 +8776,11 @@ impl Batch {
+@@ -7738,7 +8786,11 @@ impl Batch {
      fn add(&mut self, shadow: &std::sync::Arc<crate::shadow::Shadow>, address: usize, len: usize) {
          let end = address + len;
          let key = std::sync::Arc::as_ptr(shadow) as usize;
@@ -8760,7 +11392,7 @@ index f07bb2a..ca3dbf6 100644
              return;
          }
          match self.index.get(&key) {
-@@ -7806,21 +8848,23 @@ impl Batch {
+@@ -7806,21 +8858,23 @@ impl Batch {
      fn title_written(&mut self) {
          self.flush();
          self.ahead.clear();
@@ -8788,7 +11420,7 @@ index f07bb2a..ca3dbf6 100644
                  match step {
                      Step::Refresh(shadow, at, len) => {
                          let key = std::sync::Arc::as_ptr(shadow) as usize;
-@@ -7836,17 +8880,22 @@ impl Batch {
+@@ -7836,17 +8890,22 @@ impl Batch {
                              due.push(staging.clone());
                          }
                      }
@@ -8813,7 +11445,7 @@ index f07bb2a..ca3dbf6 100644
          }
          #[cfg(feature = "diagnostics")]
          {
-@@ -7892,12 +8941,22 @@ impl Batch {
+@@ -7892,12 +8951,22 @@ impl Batch {
          if ahead {
              crate::watch::ask_ahead_done();
          }
@@ -8841,7 +11473,7 @@ index f07bb2a..ca3dbf6 100644
          #[cfg(feature = "diagnostics")]
          SPLIT[6].fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
      }
-@@ -7927,7 +8986,10 @@ impl Batch {
+@@ -7927,7 +8996,10 @@ impl Batch {
              .filter_map(|(key, from, to)| Some((copies.get(&key)?.clone(), from, to)))
              .collect();
          for (shadow, from, to) in &due {
@@ -8853,7 +11485,7 @@ index f07bb2a..ca3dbf6 100644
          }
          #[cfg(feature = "diagnostics")]
          let began = std::time::Instant::now();
-@@ -8376,10 +9438,10 @@ impl Host {
+@@ -8376,10 +9448,10 @@ impl Host {
          &self.queue
      }
  
@@ -8867,7 +11499,7 @@ index f07bb2a..ca3dbf6 100644
          // Mac layer: on Darwin a write-back buffer in system memory instead
          // (`shared_buffer`, which D3DMetal maps directly: one memory).
          // Mapping a read-back heap buffer goes through a copy D3DMetal makes
-@@ -8389,7 +9451,7 @@ impl Host {
+@@ -8389,7 +9461,7 @@ impl Host {
          // the read-back heap.
          static SHARED: OnceLock<bool> = OnceLock::new();
          if *SHARED.get_or_init(|| crate::mac::switch("VICTORY_READBACK_SHARED", true, false)) {
@@ -8876,7 +11508,7 @@ index f07bb2a..ca3dbf6 100644
          }
          let heap = D3D12_HEAP_PROPERTIES {
              Type: D3D12_HEAP_TYPE_READBACK,
-@@ -8421,7 +9483,7 @@ impl Host {
+@@ -8421,7 +9493,7 @@ impl Host {
              )
          };
          match made {
@@ -8885,7 +11517,7 @@ index f07bb2a..ca3dbf6 100644
              Err(e) => {
                  tracing::warn!(error = %e, size, "no read-back buffer");
                  None
-@@ -8429,6 +9491,13 @@ impl Host {
+@@ -8429,6 +9501,13 @@ impl Host {
          }
      }
  
@@ -8899,32 +11531,155 @@ index f07bb2a..ca3dbf6 100644
      pub(crate) fn upload_buffer(&self, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
          MADE[0].fetch_add(1, Ordering::Relaxed);
          MADE[1].fetch_add(size, Ordering::Relaxed);
-@@ -8515,12 +9584,35 @@ float4 scale(float4 p : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
+@@ -8500,27 +9579,156 @@ Corner corner(uint i : SV_VertexID) {
+ }
+ "#;
+ 
+-/// Bilinear scale of the whole presented texture into the swap chain.
++/// Bilinear scale of the whole presented texture into the swap chain, with
++/// optional base-plane FidelityFX RCAS sharpening (`VICTORY_PRESENT_SHARP`).
+ /// Needed under D3DMetal on a Retina window: a swap-chain buffer smaller
+ /// than the window's backing pixels is put at the top left, not scaled.
+ const SCALE_PIXEL: &str = r#"
+ #define RS "DescriptorTable(SRV(t0), visibility = SHADER_VISIBILITY_PIXEL), " \
++    "RootConstants(num32BitConstants=4, b0, visibility = SHADER_VISIBILITY_PIXEL), " \
+     "StaticSampler(s0, filter=FILTER_MIN_MAG_MIP_LINEAR, addressU=TEXTURE_ADDRESS_CLAMP, " \
+     "addressV=TEXTURE_ADDRESS_CLAMP, addressW=TEXTURE_ADDRESS_CLAMP)"
+ Texture2D<float4> input : register(t0);
+ SamplerState linear_clamp : register(s0);
++cbuffer PresentParams : register(b0) {
++    float sharp;
++    float inv_w;
++    float inv_h;
++    float _pad;
++};
++float4 sample_rcas(Texture2D<float4> tex, float2 uv) {
++    float4 center = tex.SampleLevel(linear_clamp, uv, 0.0);
++    if (sharp <= 0.0) {
++        return center;
++    }
++    float3 e = center.rgb;
++    float3 b = tex.SampleLevel(linear_clamp, uv + float2(0.0, -inv_h), 0.0).rgb;
++    float3 d = tex.SampleLevel(linear_clamp, uv + float2(-inv_w, 0.0), 0.0).rgb;
++    float3 f = tex.SampleLevel(linear_clamp, uv + float2(inv_w, 0.0), 0.0).rgb;
++    float3 h = tex.SampleLevel(linear_clamp, uv + float2(0.0, inv_h), 0.0).rgb;
++    float bL = dot(b, float3(0.25, 0.5, 0.25));
++    float dL = dot(d, float3(0.25, 0.5, 0.25));
++    float eL = dot(e, float3(0.25, 0.5, 0.25));
++    float fL = dot(f, float3(0.25, 0.5, 0.25));
++    float hL = dot(h, float3(0.25, 0.5, 0.25));
++    float nz = 0.25 * (bL + dL + fL + hL) - eL;
++    float rangeL = max(max(max(bL, dL), max(fL, hL)), eL) - min(min(min(bL, dL), min(fL, hL)), eL);
++    nz = saturate(abs(nz) / max(rangeL, 1e-5));
++    nz = -0.5 * nz + 1.0;
++    float3 mn4 = min(min(b, d), min(f, h));
++    float3 mx4 = max(max(b, d), max(f, h));
++    float3 mn = min(mn4, e);
++    float3 mx = max(mx4, e);
++    float3 peak = max(mx, 1.0);
++    float3 hitMin = mn / max(4.0 * mx, 1e-5);
++    float3 hitMax = -(peak - mx) / max(4.0 * (peak - mn), 1e-5);
++    float3 lobeRGB = max(-hitMin, hitMax);
++    float lobe = max(-0.1875, min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0)) * sharp * nz;
++    float rcpL = rcp(4.0 * lobe + 1.0);
++    float3 out_rgb = max((lobe * (b + d + f + h) + e) * rcpL, 0.0);
++    return float4(out_rgb, center.a);
++}
+ [RootSignature(RS)]
+ float4 scale(float4 p : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
+-    return input.Sample(linear_clamp, uv);
++    return sample_rcas(input, uv);
  }
  "#;
  
 +/// Single-pass bilinear scale + overlay plane composite into the swap chain
 +/// (`G4`), replacing two full-screen Retina render passes with one.
++/// Optional FidelityFX RCAS (`VICTORY_PRESENT_SHARP`) applies ONLY to `base`
++/// (the game plane) and NEVER to `over` (the UI plane).
 +const SCALE_COMPOSITE_PIXEL: &str = r#"
 +#define RS "DescriptorTable(SRV(t0, numDescriptors=2), visibility = SHADER_VISIBILITY_PIXEL), " \
++    "RootConstants(num32BitConstants=4, b0, visibility = SHADER_VISIBILITY_PIXEL), " \
 +    "StaticSampler(s0, filter=FILTER_MIN_MAG_MIP_LINEAR, addressU=TEXTURE_ADDRESS_CLAMP, " \
 +    "addressV=TEXTURE_ADDRESS_CLAMP, addressW=TEXTURE_ADDRESS_CLAMP)"
 +Texture2D<float4> base : register(t0);
 +Texture2D<float4> over : register(t1);
 +SamplerState linear_clamp : register(s0);
++cbuffer PresentParams : register(b0) {
++    float sharp;
++    float inv_w;
++    float inv_h;
++    float _pad;
++};
++float4 sample_base_rcas(float2 uv) {
++    float4 center = base.SampleLevel(linear_clamp, uv, 0.0);
++    if (sharp <= 0.0) {
++        return center;
++    }
++    float3 e = center.rgb;
++    float3 b = base.SampleLevel(linear_clamp, uv + float2(0.0, -inv_h), 0.0).rgb;
++    float3 d = base.SampleLevel(linear_clamp, uv + float2(-inv_w, 0.0), 0.0).rgb;
++    float3 f = base.SampleLevel(linear_clamp, uv + float2(inv_w, 0.0), 0.0).rgb;
++    float3 h = base.SampleLevel(linear_clamp, uv + float2(0.0, inv_h), 0.0).rgb;
++    float bL = dot(b, float3(0.25, 0.5, 0.25));
++    float dL = dot(d, float3(0.25, 0.5, 0.25));
++    float eL = dot(e, float3(0.25, 0.5, 0.25));
++    float fL = dot(f, float3(0.25, 0.5, 0.25));
++    float hL = dot(h, float3(0.25, 0.5, 0.25));
++    float nz = 0.25 * (bL + dL + fL + hL) - eL;
++    float rangeL = max(max(max(bL, dL), max(fL, hL)), eL) - min(min(min(bL, dL), min(fL, hL)), eL);
++    nz = saturate(abs(nz) / max(rangeL, 1e-5));
++    nz = -0.5 * nz + 1.0;
++    float3 mn4 = min(min(b, d), min(f, h));
++    float3 mx4 = max(max(b, d), max(f, h));
++    float3 mn = min(mn4, e);
++    float3 mx = max(mx4, e);
++    float3 peak = max(mx, 1.0);
++    float3 hitMin = mn / max(4.0 * mx, 1e-5);
++    float3 hitMax = -(peak - mx) / max(4.0 * (peak - mn), 1e-5);
++    float3 lobeRGB = max(-hitMin, hitMax);
++    float lobe = max(-0.1875, min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0)) * sharp * nz;
++    float rcpL = rcp(4.0 * lobe + 1.0);
++    float3 out_rgb = max((lobe * (b + d + f + h) + e) * rcpL, 0.0);
++    return float4(out_rgb, center.a);
++}
 +[RootSignature(RS)]
 +float4 composite_premul(float4 p : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
-+    float4 dst = base.Sample(linear_clamp, uv);
++    float4 dst = sample_base_rcas(uv);
 +    float4 src = over.Sample(linear_clamp, uv);
 +    return float4(src.rgb + dst.rgb * (1.0 - src.a), src.a + dst.a * (1.0 - src.a));
 +}
 +[RootSignature(RS)]
 +float4 composite_straight(float4 p : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
-+    float4 dst = base.Sample(linear_clamp, uv);
++    float4 dst = sample_base_rcas(uv);
 +    float4 src = over.Sample(linear_clamp, uv);
 +    return float4(src.rgb * src.a + dst.rgb * (1.0 - src.a), src.a + dst.a * (1.0 - src.a));
 +}
 +"#;
++
++/// Parses `VICTORY_PRESENT_SHARP` into `[0.0, 1.0]` (`0.0` = off; rejects NaN/Inf/negative).
++fn parse_present_sharp(val: Option<&str>) -> f32 {
++    let Some(s) = val else { return 0.0 };
++    match s.trim().parse::<f32>() {
++        Ok(v) if v.is_finite() && v > 0.0 => v.min(1.0),
++        _ => 0.0,
++    }
++}
++
++/// Optional base-plane-only RCAS sharpening strength (`VICTORY_PRESENT_SHARP=0.0..1.0`,
++/// default `0.0` off). Never applied to the UI overlay plane.
++fn present_sharp() -> f32 {
++    static SHARP: OnceLock<f32> = OnceLock::new();
++    *SHARP.get_or_init(|| {
++        let v = parse_present_sharp(std::env::var("VICTORY_PRESENT_SHARP").ok().as_deref());
++        if v > 0.0 {
++            tracing::info!(
++                sharpness = v,
++                "present: base-plane-only RCAS sharpening enabled (VICTORY_PRESENT_SHARP)"
++            );
++        }
++        v
++    })
++}
 +
  type ScalePipeline = (ID3D12RootSignature, ID3D12PipelineState);
  
@@ -8938,7 +11693,7 @@ index f07bb2a..ca3dbf6 100644
  }
  
  /// How the scale pass writes the back buffer: replacing it (the game plane),
-@@ -8555,28 +9647,42 @@ fn scale_pipelines() -> &'static ScalePipelines {
+@@ -8555,28 +9763,42 @@ fn scale_pipelines() -> &'static ScalePipelines {
      PIPELINES.get_or_init(|| ScalePipelines { made: Mutex::new(Vec::new()) })
  }
  
@@ -8989,7 +11744,7 @@ index f07bb2a..ca3dbf6 100644
      let code = |bytes: &[u8]| D3D12_SHADER_BYTECODE {
          pShaderBytecode: bytes.as_ptr().cast(),
          BytecodeLength: bytes.len(),
-@@ -8590,7 +9696,7 @@ fn make_scale_pipeline(format: DXGI_FORMAT, blending: Blend) -> windows::core::R
+@@ -8590,7 +9812,7 @@ fn make_scale_pipeline(format: DXGI_FORMAT, blending: Blend) -> windows::core::R
          let mut blend = D3D12_BLEND_DESC::default();
          let target = &mut blend.RenderTarget[0];
          target.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL.0 as u8;
@@ -8998,10 +11753,70 @@ index f07bb2a..ca3dbf6 100644
              target.BlendEnable = true.into();
              target.SrcBlend = if blending == Blend::Straight { D3D12_BLEND_SRC_ALPHA } else { D3D12_BLEND_ONE };
              target.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
-@@ -8699,10 +9805,79 @@ fn present_output_size(hwnd: HWND, width: u32, height: u32) -> (u32, u32) {
-     (width.max(w), height.max(h))
+@@ -8676,10 +9898,51 @@ fn present_scale_factor(hwnd: HWND) -> f64 {
+     })
  }
  
+-/// The output size the window backing can show, never below the presented
+-/// size. Bigger presented frames stay on the old direct-copy path (the
+-/// compositor already scales those down correctly); smaller ones are scaled
+-/// by us because D3DMetal does not scale them up in a Retina window.
++/// Computes the swap-chain buffer size for presenting `(src_w, src_h)` into a
++/// window backing of `(win_w, win_h)`:
++/// - Preserves the window backing's `win_w : win_h` aspect ratio so macOS
++///   compositor scaling never stretches letterboxed/pillarboxed frames.
++/// - Never below `(src_w, src_h)` when the scaled window fits within `8192` px,
++///   preserving 1:1 supersampled detail (e.g. 4K on a Retina MacBook) and keeping
++///   exact-aspect direct-copy intact on 16:9 displays.
++fn present_swap_size(src_w: u32, src_h: u32, win_w: u32, win_h: u32) -> (u32, u32) {
++    const MAX_DIM: u32 = 16384;
++    const MAX_SCALE_DIM: u32 = 8192;
++    if win_w == 0 || win_h == 0 {
++        return (src_w, src_h);
++    }
++    if src_w == 0 || src_h == 0 {
++        return (win_w.min(MAX_DIM), win_h.min(MAX_DIM));
++    }
++    if win_w >= src_w && win_h >= src_h {
++        return (win_w.min(MAX_DIM), win_h.min(MAX_DIM));
++    }
++    let lhs = u128::from(src_w) * u128::from(win_h);
++    let rhs = u128::from(src_h) * u128::from(win_w);
++    if lhs == rhs {
++        return (src_w, src_h);
++    }
++    let (out_w, out_h) = if lhs > rhs {
++        // Window is taller/narrower than source: match `src_w`, grow `out_h` (even for symmetric bars).
++        let raw_h = (lhs + u128::from(win_w) / 2) / u128::from(win_w);
++        let h = ((raw_h + 1) & !1).max(u128::from(src_h));
++        (u128::from(src_w), h)
++    } else {
++        // Window is wider than source: match `src_h`, grow `out_w` (even for symmetric bars).
++        let raw_w = (rhs + u128::from(win_h) / 2) / u128::from(win_h);
++        let w = ((raw_w + 1) & !1).max(u128::from(src_w));
++        (w, u128::from(src_h))
++    };
++    if out_w <= u128::from(MAX_SCALE_DIM) && out_h <= u128::from(MAX_SCALE_DIM) {
++        (out_w as u32, out_h as u32)
++    } else {
++        (win_w.min(MAX_DIM), win_h.min(MAX_DIM))
++    }
++}
++
++/// The output size the window backing can show, preserving the window's aspect
++/// ratio so non-16:9 displays letterbox/pillarbox without stretching, and never
++/// below the presented size for normal window aspects.
+ fn present_output_size(hwnd: HWND, width: u32, height: u32) -> (u32, u32) {
+     if !present_scaling() {
+         return (width, height);
+@@ -8696,13 +9959,135 @@ fn present_output_size(hwnd: HWND, width: u32, height: u32) -> (u32, u32) {
+     let factor = present_scale_factor(hwnd);
+     let w = (f64::from(cw) * factor).round() as u32;
+     let h = (f64::from(ch) * factor).round() as u32;
+-    (width.max(w), height.max(h))
++    present_swap_size(width, height, w, h)
++}
++
 +/// Cached 2-slot shader-visible descriptor heap ring for [`record_present_scale`]
 +/// and [`record_present_composite`], avoiding `CreateDescriptorHeap` + destroy
 +/// on every present.
@@ -9072,15 +11887,74 @@ index f07bb2a..ca3dbf6 100644
 +    }
 +}
 +
++/// Computes the centered aspect-preserving destination rectangle `(x, y, w, h)`
++/// inside `(dst_w, dst_h)` that preserves `src_w : src_h` (letterboxing taller
++/// targets and pillarboxing wider ones). Exact aspect matches and degenerate
++/// zero dimensions return `(0, 0, dst_w, dst_h)`.
++fn present_fit_rect(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> (u32, u32, u32, u32) {
++    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
++        return (0, 0, dst_w, dst_h);
++    }
++    let lhs = u128::from(dst_w) * u128::from(src_h);
++    let rhs = u128::from(src_w) * u128::from(dst_h);
++    if lhs == rhs {
++        (0, 0, dst_w, dst_h)
++    } else if lhs > rhs {
++        // Destination is wider than source: pillarbox.
++        let vp_w = ((u128::from(dst_h) * u128::from(src_w) + u128::from(src_h) / 2)
++            / u128::from(src_h))
++            .clamp(1, u128::from(dst_w)) as u32;
++        ((dst_w - vp_w) / 2, 0, vp_w, dst_h)
++    } else {
++        // Destination is taller than source: letterbox.
++        let vp_h = ((u128::from(dst_w) * u128::from(src_h) + u128::from(src_w) / 2)
++            / u128::from(src_w))
++            .clamp(1, u128::from(dst_h)) as u32;
++        (0, (dst_h - vp_h) / 2, dst_w, vp_h)
++    }
++}
++
++fn present_viewport_and_scissor(
++    src_w: u32,
++    src_h: u32,
++    dst_w: u32,
++    dst_h: u32,
++) -> (D3D12_VIEWPORT, RECT) {
++    let (x, y, w, h) = present_fit_rect(src_w, src_h, dst_w, dst_h);
++    (
++        D3D12_VIEWPORT {
++            TopLeftX: x as f32,
++            TopLeftY: y as f32,
++            Width: w as f32,
++            Height: h as f32,
++            MinDepth: 0.0,
++            MaxDepth: 1.0,
++        },
++        RECT {
++            left: i32::try_from(x).unwrap_or(i32::MAX),
++            top: i32::try_from(y).unwrap_or(i32::MAX),
++            right: i32::try_from(x.saturating_add(w)).unwrap_or(i32::MAX),
++            bottom: i32::try_from(y.saturating_add(h)).unwrap_or(i32::MAX),
++        },
++    )
+ }
+ 
  /// Records the scale of `texture` into `back` through the pass above, both
  /// already in shader-resource and render-target states, written as `blend`
 -/// says. One descriptor heap per present is simple and enough here; it is
 -/// kept by the command list.
 +/// says. Reuses a small ring of 2-slot descriptor heaps kept alive by each list.
++#[allow(clippy::too_many_arguments)]
  fn record_present_scale(
      host: &Host,
      copy: &HostList,
-@@ -8714,41 +9889,81 @@ fn record_present_scale(
+@@ -8710,60 +10095,104 @@ fn record_present_scale(
+     back: &ID3D12Resource,
+     format: DXGI_FORMAT,
+     input_format: DXGI_FORMAT,
++    src_width: u32,
++    src_height: u32,
+     width: u32,
      height: u32,
      blend: Blend,
  ) -> Option<()> {
@@ -9116,29 +11990,29 @@ index f07bb2a..ca3dbf6 100644
 +        host.device.CreateShaderResourceView(texture, Some(&view), cpu);
 +        let target = host.rtv(Some(back), None);
 +        if matches!(blend, Blend::Replace) {
-+            // Fullscreen opaque overwrite: clear lets D3DMetal use MTLLoadActionClear
-+            // instead of loading the dead backbuffer from RAM on Apple TBDR.
-+            list.ClearRenderTargetView(target, &[0.0; 4], None);
++            // Clear the full backbuffer so letterbox/pillarbox bars stay black
++            // and D3DMetal uses MTLLoadActionClear instead of loading RAM.
++            list.ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0], None);
 +        }
++        // Apply RCAS ONLY on the base game plane (`Blend::Replace`), never on UI overlays.
++        let sharp = if matches!(blend, Blend::Replace) { present_sharp() } else { 0.0 };
++        let src_desc = texture.GetDesc();
++        let params: [u32; 4] = [
++            sharp.to_bits(),
++            (1.0f32 / (src_desc.Width.max(1) as f32)).to_bits(),
++            (1.0f32 / (src_desc.Height.max(1) as f32)).to_bits(),
++            0,
++        ];
++        let (viewport, scissor) =
++            present_viewport_and_scissor(src_width, src_height, width, height);
 +        list.SetDescriptorHeaps(&[Some(heap.clone())]);
 +        list.SetGraphicsRootSignature(&root);
 +        list.SetPipelineState(&pipeline);
 +        list.SetGraphicsRootDescriptorTable(0, gpu);
++        list.SetGraphicsRoot32BitConstants(1, 4, params.as_ptr().cast(), 0);
 +        list.OMSetRenderTargets(1, Some(&target), false, None);
-+        list.RSSetViewports(&[D3D12_VIEWPORT {
-+            TopLeftX: 0.0,
-+            TopLeftY: 0.0,
-+            Width: width as f32,
-+            Height: height as f32,
-+            MinDepth: 0.0,
-+            MaxDepth: 1.0,
-+        }]);
-+        list.RSSetScissorRects(&[RECT {
-+            left: 0,
-+            top: 0,
-+            right: width as i32,
-+            bottom: height as i32,
-+        }]);
++        list.RSSetViewports(&[viewport]);
++        list.RSSetScissorRects(&[scissor]);
 +        list.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4));
 +        list.DrawInstanced(3, 1, 0, 0);
 +        copy.keep(&heap);
@@ -9178,18 +12052,49 @@ index f07bb2a..ca3dbf6 100644
 +            D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + step },
          );
          let target = host.rtv(Some(back), None);
-+        // Fullscreen single-pass composite covers 100% of `back`: clear lets
-+        // D3DMetal fold MTLLoadActionClear instead of loading the dead backbuffer.
-+        list.ClearRenderTargetView(target, &[0.0; 4], None);
++        // Clear the full backbuffer so letterbox/pillarbox bars stay black
++        // and D3DMetal folds MTLLoadActionClear instead of loading RAM.
++        list.ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0], None);
++        let src_desc = texture.GetDesc();
++        let params: [u32; 4] = [
++            present_sharp().to_bits(),
++            (1.0f32 / (src_desc.Width.max(1) as f32)).to_bits(),
++            (1.0f32 / (src_desc.Height.max(1) as f32)).to_bits(),
++            0,
++        ];
++        let (viewport, scissor) = present_viewport_and_scissor(
++            src_desc.Width as u32,
++            src_desc.Height,
++            width,
++            height,
++        );
          list.SetDescriptorHeaps(&[Some(heap.clone())]);
          list.SetGraphicsRootSignature(&root);
          list.SetPipelineState(&pipeline);
 -        list.SetGraphicsRootDescriptorTable(0, heap.GetGPUDescriptorHandleForHeapStart());
 +        list.SetGraphicsRootDescriptorTable(0, gpu);
++        list.SetGraphicsRoot32BitConstants(1, 4, params.as_ptr().cast(), 0);
          list.OMSetRenderTargets(1, Some(&target), false, None);
-         list.RSSetViewports(&[D3D12_VIEWPORT {
-             TopLeftX: 0.0,
-@@ -8783,7 +9998,19 @@ fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
+-        list.RSSetViewports(&[D3D12_VIEWPORT {
+-            TopLeftX: 0.0,
+-            TopLeftY: 0.0,
+-            Width: width as f32,
+-            Height: height as f32,
+-            MinDepth: 0.0,
+-            MaxDepth: 1.0,
+-        }]);
+-        list.RSSetScissorRects(&[RECT {
+-            left: 0,
+-            top: 0,
+-            right: width as i32,
+-            bottom: height as i32,
+-        }]);
++        list.RSSetViewports(&[viewport]);
++        list.RSSetScissorRects(&[scissor]);
+         list.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4));
+         list.DrawInstanced(3, 1, 0, 0);
+         copy.keep(&heap);
+@@ -8783,7 +10212,19 @@ fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
      })
  }
  
@@ -9210,7 +12115,7 @@ index f07bb2a..ca3dbf6 100644
  
  struct Presenter {
      swap_chain: IDXGISwapChain3,
-@@ -8809,6 +10036,7 @@ struct Meter {
+@@ -8809,6 +10250,7 @@ struct Meter {
      #[cfg(feature = "diagnostics")]
      copy_stats_frames: u64,
      drawn: u64,
@@ -9218,7 +12123,7 @@ index f07bb2a..ca3dbf6 100644
      logged: std::time::Instant,
      /// The caption the window had, once read.
      caption: Option<Vec<u16>>,
-@@ -8817,12 +10045,14 @@ struct Meter {
+@@ -8817,12 +10259,14 @@ struct Meter {
  impl Meter {
      fn new() -> Self {
          let now = std::time::Instant::now();
@@ -9234,7 +12139,7 @@ index f07bb2a..ca3dbf6 100644
              logged: now,
              caption: None,
          }
-@@ -8836,10 +10066,15 @@ impl Meter {
+@@ -8836,10 +10280,15 @@ impl Meter {
  
      /// Counts a presented frame.
      fn frame(&mut self, hwnd: HWND) {
@@ -9250,7 +12155,7 @@ index f07bb2a..ca3dbf6 100644
          self.frames += 1;
          #[cfg(feature = "diagnostics")]
          {
-@@ -9175,7 +10410,7 @@ impl Host {
+@@ -9175,7 +10624,7 @@ impl Host {
              // SAFETY: no back buffer is held; every submission was waited for.
              let resized = unsafe {
                  p.swap_chain
@@ -9259,7 +12164,7 @@ index f07bb2a..ca3dbf6 100644
              };
              match resized {
                  Ok(()) => {
-@@ -9227,6 +10462,7 @@ impl Host {
+@@ -9227,13 +10676,14 @@ impl Host {
                  None => &p.copy,
              };
              copy.reset();
@@ -9267,7 +12172,17 @@ index f07bb2a..ca3dbf6 100644
              let list = &copy.list;
              // The second plane, if its format can be read as one the swap
              // chain takes.
-@@ -9244,12 +10480,70 @@ impl Host {
+             let over = over.and_then(|(t, s)| Some((t, s, swap_format(t.GetDesc().Format)?)));
+-            // A frame with a plane over it is drawn into the back buffer,
+-            // the same size or not.
+-            let scaled = (width, height) != (p.width, p.height) || over.is_some();
++            // A frame with a plane over it or RCAS sharpening enabled is drawn
++            // through the present shader into the back buffer, the same size or not.
++            let scaled = (width, height) != (p.width, p.height) || over.is_some() || present_sharp() > 0.0;
+             let source_state = if scaled {
+                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
+             } else {
+@@ -9244,18 +10694,82 @@ impl Host {
              } else {
                  D3D12_RESOURCE_STATE_COPY_DEST
              };
@@ -9318,6 +12233,8 @@ index f07bb2a..ca3dbf6 100644
 +                            &back,
 +                            format,
 +                            format,
++                            width,
++                            height,
 +                            p.width,
 +                            p.height,
 +                            Blend::Replace,
@@ -9329,6 +12246,8 @@ index f07bb2a..ca3dbf6 100644
 +                            &back,
 +                            format,
 +                            plane_format,
++                            width,
++                            height,
 +                            p.width,
 +                            p.height,
 +                            plane_blend(),
@@ -9343,7 +12262,15 @@ index f07bb2a..ca3dbf6 100644
                      self,
                      copy,
                      texture,
-@@ -9267,35 +10561,9 @@ impl Host {
+                     &back,
+                     format,
+                     format,
++                    width,
++                    height,
+                     p.width,
+                     p.height,
+                     Blend::Replace,
+@@ -9267,35 +10781,9 @@ impl Host {
                          tracing::warn!(width, height, "present scale not recorded: the frame stays empty")
                      });
                  }
@@ -9382,7 +12309,7 @@ index f07bb2a..ca3dbf6 100644
                  list.ResourceBarrier(&[transition(
                      &back,
                      D3D12_RESOURCE_STATE_RENDER_TARGET,
-@@ -9335,14 +10603,22 @@ impl Host {
+@@ -9335,14 +10823,22 @@ impl Host {
              p.panel.draw(self, copy, &back, (width, height), format);
              #[cfg(not(feature = "diagnostics"))]
              let _ = frame;
@@ -9413,7 +12340,7 @@ index f07bb2a..ca3dbf6 100644
              copy.close();
              let flown = match slot {
                  Some(i) => {
-@@ -9405,7 +10681,7 @@ impl Host {
+@@ -9405,7 +10901,7 @@ impl Host {
                      Quality: 0,
                  },
                  BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
@@ -9422,7 +12349,7 @@ index f07bb2a..ca3dbf6 100644
                  SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                  ..Default::default()
              };
-@@ -10796,5 +12072,46 @@ mod batch {   // Batch::texture_due lives here; `mod tests` is already taken at
+@@ -10796,5 +12292,460 @@ mod batch {   // Batch::texture_due lives here; `mod tests` is already taken at
          // Missing falls back to normal
          assert_eq!(ram_idle_ms(None), 10_000);
      }
@@ -9466,6 +12393,420 @@ index f07bb2a..ca3dbf6 100644
 +        assert!(super::card_budget_for(None, false));
 +        assert!(super::card_budget_for(Some(OsStr::new("1")), true));
 +        assert!(!super::card_budget_for(Some(OsStr::new("0")), false));
++    }
++
++    #[test]
++    fn present_sharp_parsing_clamps_and_rejects_invalid() {
++        use super::parse_present_sharp;
++        assert_eq!(parse_present_sharp(None), 0.0);
++        assert_eq!(parse_present_sharp(Some("")), 0.0);
++        assert_eq!(parse_present_sharp(Some("0")), 0.0);
++        assert_eq!(parse_present_sharp(Some("-0.5")), 0.0);
++        assert_eq!(parse_present_sharp(Some("NaN")), 0.0);
++        assert_eq!(parse_present_sharp(Some("inf")), 0.0);
++        assert_eq!(parse_present_sharp(Some("abc")), 0.0);
++        assert!((parse_present_sharp(Some("0.35")) - 0.35).abs() < 1e-6);
++        assert_eq!(parse_present_sharp(Some("1.0")), 1.0);
++        assert_eq!(parse_present_sharp(Some("2.5")), 1.0);
++    }
++
++    #[test]
++    fn present_rcas_shaders_compile() {
++        use windows::core::s;
++        assert!(super::compile(super::SCALE_CORNERS, s!("corner"), s!("vs_5_1")).is_ok());
++        assert!(super::compile(super::SCALE_PIXEL, s!("scale"), s!("ps_5_1")).is_ok());
++        assert!(
++            super::compile(super::SCALE_COMPOSITE_PIXEL, s!("composite_premul"), s!("ps_5_1"))
++                .is_ok()
++        );
++        assert!(
++            super::compile(super::SCALE_COMPOSITE_PIXEL, s!("composite_straight"), s!("ps_5_1"))
++                .is_ok()
++        );
++    }
++
++    #[test]
++    fn present_fit_rect_preserves_aspect_ratio() {
++        use super::{present_fit_rect, present_viewport_and_scissor};
++        // Exact 16:9 matches fill the entire target without bars.
++        assert_eq!(present_fit_rect(2560, 1440, 2560, 1440), (0, 0, 2560, 1440));
++        assert_eq!(present_fit_rect(1920, 1080, 3840, 2160), (0, 0, 3840, 2160));
++        // Taller MacBook displays letterbox 16:9 centered vertically.
++        assert_eq!(present_fit_rect(2560, 1440, 2880, 1800), (0, 90, 2880, 1620));
++        assert_eq!(present_fit_rect(2560, 1440, 3024, 1964), (0, 131, 3024, 1701));
++        assert_eq!(present_fit_rect(2560, 1440, 3456, 2234), (0, 145, 3456, 1944));
++        assert_eq!(present_fit_rect(1280, 720, 1600, 1200), (0, 150, 1600, 900));
++        // Wider ultrawide displays pillarbox 16:9 centered horizontally.
++        assert_eq!(present_fit_rect(2560, 1440, 3440, 1440), (440, 0, 2560, 1440));
++        assert_eq!(present_fit_rect(1920, 1080, 5120, 1440), (1280, 0, 2560, 1440));
++        // Degenerate zero dimensions do not divide by zero.
++        assert_eq!(present_fit_rect(0, 1440, 2560, 1440), (0, 0, 2560, 1440));
++        assert_eq!(present_fit_rect(2560, 0, 2560, 1440), (0, 0, 2560, 1440));
++        assert_eq!(present_fit_rect(2560, 1440, 0, 1440), (0, 0, 0, 1440));
++        assert_eq!(present_fit_rect(2560, 1440, 2560, 0), (0, 0, 2560, 0));
++        // Large dimensions do not overflow u128 intermediate math.
++        let (x, y, w, h) = present_fit_rect(u32::MAX, u32::MAX / 2, u32::MAX, u32::MAX);
++        assert_eq!(x, 0);
++        assert_eq!(w, u32::MAX);
++        assert!(y + h <= u32::MAX);
++        // Viewport and scissor match the fitted rectangle cleanly (and saturate on u32::MAX).
++        let (vp, sc) = present_viewport_and_scissor(2560, 1440, 3456, 2234);
++        assert_eq!(vp.TopLeftX, 0.0);
++        assert_eq!(vp.TopLeftY, 145.0);
++        assert_eq!(vp.Width, 3456.0);
++        assert_eq!(vp.Height, 1944.0);
++        assert_eq!(sc.left, 0);
++        assert_eq!(sc.top, 145);
++        assert_eq!(sc.right, 3456);
++        assert_eq!(sc.bottom, 2089);
++        let (_, sc_max) = present_viewport_and_scissor(u32::MAX, u32::MAX, u32::MAX, u32::MAX);
++        assert_eq!(sc_max.right, i32::MAX);
++        assert_eq!(sc_max.bottom, i32::MAX);
++    }
++
++    #[test]
++    fn present_swap_size_preserves_window_aspect_ratio() {
++        use super::{present_fit_rect, present_swap_size};
++        // Window backing >= source in both axes keeps exact native backing.
++        assert_eq!(present_swap_size(2560, 1440, 3024, 1964), (3024, 1964));
++        assert_eq!(present_swap_size(2560, 1440, 3008, 1632), (3008, 1632));
++        assert_eq!(present_swap_size(2560, 1440, 3456, 2234), (3456, 2234));
++        // Exact aspect match smaller than source keeps source (direct-copy path).
++        assert_eq!(present_swap_size(3840, 2160, 1920, 1080), (3840, 2160));
++        // 4K into non-16:9 MacBook / ultrawide windows preserves window aspect cleanly.
++        assert_eq!(present_swap_size(3840, 2160, 3024, 1964), (3840, 2494));
++        assert_eq!(present_swap_size(3840, 2160, 3456, 2234), (3840, 2482));
++        assert_eq!(present_swap_size(3840, 2160, 3008, 1632), (3982, 2160));
++        assert_eq!(present_swap_size(3840, 2160, 2880, 1800), (3840, 2400));
++        assert_eq!(present_swap_size(3840, 2160, 3440, 1440), (5160, 2160));
++        assert_eq!(present_swap_size(3840, 2160, 5120, 1440), (7680, 2160));
++        // 1440p into smaller 16:10 monitor preserves 16:10 swapchain.
++        assert_eq!(present_swap_size(2560, 1440, 1920, 1200), (2560, 1600));
++        // Extreme skinny window falls back to native backing without huge allocations.
++        assert_eq!(present_swap_size(3840, 2160, 200, 2000), (200, 2000));
++        // Zero dimensions are safe.
++        assert_eq!(present_swap_size(3840, 2160, 0, 1080), (3840, 2160));
++        assert_eq!(present_swap_size(0, 2160, 1920, 1200), (1920, 1200));
++
++        // End-to-end invariant: projecting the fitted rect from swapchain onto the physical
++        // window produces the exact source 16:9 aspect ratio (<0.2% error) on every display.
++        for (src_w, src_h, win_w, win_h) in [
++            (2560u32, 1440u32, 3024u32, 1964u32),
++            (2560, 1440, 3008, 1632),
++            (2560, 1440, 1920, 1200),
++            (3840, 2160, 3024, 1964),
++            (3840, 2160, 3456, 2234),
++            (3840, 2160, 3008, 1632),
++            (3840, 2160, 2880, 1800),
++            (3840, 2160, 3440, 1440),
++            (3840, 2160, 5120, 1440),
++            (3840, 2160, 1920, 1080),
++        ] {
++            let (sw, sh) = present_swap_size(src_w, src_h, win_w, win_h);
++            let (_, _, vw, vh) = present_fit_rect(src_w, src_h, sw, sh);
++            let screen_w = f64::from(vw) * f64::from(win_w) / f64::from(sw);
++            let screen_h = f64::from(vh) * f64::from(win_h) / f64::from(sh);
++            let got = screen_w / screen_h;
++            let want = f64::from(src_w) / f64::from(src_h);
++            assert!(
++                ((got - want) / want).abs() < 0.002,
++                "src={src_w}x{src_h} win={win_w}x{win_h} swap={sw}x{sh} fit={vw}x{vh} got={got:.4} want={want:.4}"
++            );
++        }
++    }
++
++    #[test]
++    fn present_scale_and_composite_letterbox_and_pillarbox_gpu() {
++        use windows::Win32::Graphics::Direct3D12::*;
++        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
++
++        let Some(host) = super::host() else {
++            return;
++        };
++        let fmt = DXGI_FORMAT_R8G8B8A8_UNORM;
++        let make_tex = |w: u32, h: u32, flags: D3D12_RESOURCE_FLAGS, init: D3D12_RESOURCE_STATES| {
++            let mut res: Option<ID3D12Resource> = None;
++            let heap = D3D12_HEAP_PROPERTIES {
++                Type: D3D12_HEAP_TYPE_DEFAULT,
++                ..Default::default()
++            };
++            let desc = D3D12_RESOURCE_DESC {
++                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
++                Width: u64::from(w),
++                Height: h,
++                DepthOrArraySize: 1,
++                MipLevels: 1,
++                Format: fmt,
++                SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
++                    Count: 1,
++                    Quality: 0,
++                },
++                Flags: flags,
++                ..Default::default()
++            };
++            // SAFETY: valid test texture creation on host device.
++            unsafe {
++                host.device
++                    .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, init, None, &mut res)
++                    .expect("test texture");
++            }
++            res.unwrap()
++        };
++        let fill_tex = |tex: &ID3D12Resource, w: u32, h: u32, rgba: [u8; 4]| {
++            let row_pitch = ((w * 4) + 255) & !255;
++            let total = (row_pitch * h) as u64;
++            let (up, ptr) = host.upload_buffer(total).expect("upload buffer");
++            // SAFETY: `ptr` points to `total` writable bytes in upload buffer.
++            unsafe {
++                let slice = std::slice::from_raw_parts_mut(ptr, total as usize);
++                for y in 0..h as usize {
++                    for x in 0..w as usize {
++                        let off = y * row_pitch as usize + x * 4;
++                        slice[off..off + 4].copy_from_slice(&rgba);
++                    }
++                }
++            }
++            let list = host.new_list().expect("upload list");
++            let dst = D3D12_TEXTURE_COPY_LOCATION {
++                pResource: std::mem::ManuallyDrop::new(Some(tex.clone())),
++                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
++                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
++            };
++            let src = D3D12_TEXTURE_COPY_LOCATION {
++                pResource: std::mem::ManuallyDrop::new(Some(up.clone())),
++                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
++                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
++                    PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
++                        Offset: 0,
++                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
++                            Format: fmt,
++                            Width: w,
++                            Height: h,
++                            Depth: 1,
++                            RowPitch: row_pitch,
++                        },
++                    },
++                },
++            };
++            // SAFETY: valid upload copy and transition to PIXEL_SHADER_RESOURCE.
++            unsafe {
++                list.list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
++                list.list.ResourceBarrier(&[super::transition(
++                    tex,
++                    D3D12_RESOURCE_STATE_COPY_DEST,
++                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
++                )]);
++                let _ = std::mem::ManuallyDrop::into_inner(dst.pResource);
++                let _ = std::mem::ManuallyDrop::into_inner(src.pResource);
++            }
++            list.keep(&up);
++            list.close();
++            host.execute(&[&list]);
++        };
++        let read_pixel = |tex: &ID3D12Resource, w: u32, h: u32| -> (usize, Vec<u8>) {
++            let row_pitch = ((w * 4) + 255) & !255;
++            let total = (row_pitch * h) as u64;
++            let mut rb: Option<ID3D12Resource> = None;
++            let heap = D3D12_HEAP_PROPERTIES {
++                Type: D3D12_HEAP_TYPE_READBACK,
++                ..Default::default()
++            };
++            let desc = D3D12_RESOURCE_DESC {
++                Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
++                Width: total,
++                Height: 1,
++                DepthOrArraySize: 1,
++                MipLevels: 1,
++                SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
++                    Count: 1,
++                    Quality: 0,
++                },
++                Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
++                ..Default::default()
++            };
++            // SAFETY: valid readback buffer creation, copy, and map.
++            unsafe {
++                host.device
++                    .CreateCommittedResource(
++                        &heap,
++                        D3D12_HEAP_FLAG_NONE,
++                        &desc,
++                        D3D12_RESOURCE_STATE_COPY_DEST,
++                        None,
++                        &mut rb,
++                    )
++                    .expect("readback buffer");
++            }
++            let rb = rb.unwrap();
++            let list = host.new_list().expect("readback list");
++            let dst = D3D12_TEXTURE_COPY_LOCATION {
++                pResource: std::mem::ManuallyDrop::new(Some(rb.clone())),
++                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
++                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
++                    PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
++                        Offset: 0,
++                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
++                            Format: fmt,
++                            Width: w,
++                            Height: h,
++                            Depth: 1,
++                            RowPitch: row_pitch,
++                        },
++                    },
++                },
++            };
++            let src = D3D12_TEXTURE_COPY_LOCATION {
++                pResource: std::mem::ManuallyDrop::new(Some(tex.clone())),
++                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
++                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
++            };
++            // SAFETY: valid barrier + copy + CPU readback after synchronous execute.
++            let bytes = unsafe {
++                list.list.ResourceBarrier(&[super::transition(
++                    tex,
++                    D3D12_RESOURCE_STATE_RENDER_TARGET,
++                    D3D12_RESOURCE_STATE_COPY_SOURCE,
++                )]);
++                list.list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
++                list.list.ResourceBarrier(&[super::transition(
++                    tex,
++                    D3D12_RESOURCE_STATE_COPY_SOURCE,
++                    D3D12_RESOURCE_STATE_RENDER_TARGET,
++                )]);
++                let _ = std::mem::ManuallyDrop::into_inner(dst.pResource);
++                let _ = std::mem::ManuallyDrop::into_inner(src.pResource);
++                list.close();
++                host.execute(&[&list]);
++                let mut mapped: *mut std::ffi::c_void = std::ptr::null_mut();
++                rb.Map(0, None, Some(&mut mapped)).expect("map readback");
++                let out = std::slice::from_raw_parts(mapped.cast::<u8>(), total as usize).to_vec();
++                rb.Unmap(0, None);
++                out
++            };
++            (row_pitch as usize, bytes)
++        };
++        let px = |buf: &[u8], pitch: usize, x: u32, y: u32| -> [u8; 4] {
++            let off = y as usize * pitch + x as usize * 4;
++            [buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]
++        };
++
++        // 16:9 green base texture + premultiplied 50%-red UI overlay.
++        let base = make_tex(160, 90, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
++        let over = make_tex(160, 90, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
++        fill_tex(&base, 160, 90, [0, 255, 0, 255]);
++        fill_tex(&over, 160, 90, [128, 0, 0, 128]);
++
++        // 1) Letterbox (320x200, 16:10 -> fitted rect (0, 10, 320, 180)): single-plane scale.
++        let rt_lb = make_tex(
++            320,
++            200,
++            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
++            D3D12_RESOURCE_STATE_RENDER_TARGET,
++        );
++        let list = host.new_list().expect("letterbox list");
++        assert!(super::record_present_scale(
++            host,
++            &list,
++            &base,
++            &rt_lb,
++            fmt,
++            fmt,
++            160,
++            90,
++            320,
++            200,
++            super::Blend::Replace,
++        )
++        .is_some());
++        list.close();
++        host.execute(&[&list]);
++        let (pitch, img) = read_pixel(&rt_lb, 320, 200);
++        assert_eq!(px(&img, pitch, 160, 4), [0, 0, 0, 255], "top letterbox bar must be black");
++        assert_eq!(px(&img, pitch, 160, 195), [0, 0, 0, 255], "bottom letterbox bar must be black");
++        assert_eq!(px(&img, pitch, 160, 100), [0, 255, 0, 255], "interior must be green");
++
++        // 2) Letterbox single-pass composite with UI overlay: bars stay pure black, interior blends.
++        list.reset();
++        assert!(super::record_present_composite(
++            host,
++            &list,
++            &base,
++            &over,
++            &rt_lb,
++            fmt,
++            fmt,
++            320,
++            200,
++            super::Blend::Premultiplied,
++        )
++        .is_some());
++        list.close();
++        host.execute(&[&list]);
++        let (pitch, img) = read_pixel(&rt_lb, 320, 200);
++        assert_eq!(px(&img, pitch, 160, 4), [0, 0, 0, 255], "top bar must not receive UI overlay");
++        assert_eq!(px(&img, pitch, 160, 195), [0, 0, 0, 255], "bottom bar must not receive UI overlay");
++        let mid = px(&img, pitch, 160, 100);
++        assert!((120..=136).contains(&mid[0]) && (120..=136).contains(&mid[1]) && mid[2] == 0, "unexpected composite interior: {mid:?}");
++
++        // 3) Pillarbox (400x180, 20:9 -> fitted rect (40, 0, 320, 180)): two-pass scale + UI fallback.
++        let rt_pb = make_tex(
++            400,
++            180,
++            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
++            D3D12_RESOURCE_STATE_RENDER_TARGET,
++        );
++        list.reset();
++        assert!(super::record_present_scale(
++            host,
++            &list,
++            &base,
++            &rt_pb,
++            fmt,
++            fmt,
++            160,
++            90,
++            400,
++            180,
++            super::Blend::Replace,
++        )
++        .is_some());
++        assert!(super::record_present_scale(
++            host,
++            &list,
++            &over,
++            &rt_pb,
++            fmt,
++            fmt,
++            160,
++            90,
++            400,
++            180,
++            super::Blend::Premultiplied,
++        )
++        .is_some());
++        list.close();
++        host.execute(&[&list]);
++        let (pitch, img) = read_pixel(&rt_pb, 400, 180);
++        assert_eq!(px(&img, pitch, 15, 90), [0, 0, 0, 255], "left pillarbox bar must be black");
++        assert_eq!(px(&img, pitch, 385, 90), [0, 0, 0, 255], "right pillarbox bar must be black");
++        let mid = px(&img, pitch, 200, 90);
++        assert!((120..=136).contains(&mid[0]) && (120..=136).contains(&mid[1]) && mid[2] == 0, "unexpected two-pass pillarbox interior: {mid:?}");
++    }
++
++    #[test]
++    fn host_list_keep_any_retains_until_reset() {
++        let Some(host) = super::host() else {
++            return;
++        };
++        let list = host.new_list().expect("host command list");
++        let token = std::sync::Arc::new(42u32);
++        list.keep_any(std::sync::Arc::clone(&token));
++        assert_eq!(std::sync::Arc::strong_count(&token), 2);
++        list.close();
++        assert_eq!(std::sync::Arc::strong_count(&token), 2);
++        list.reset();
++        assert_eq!(std::sync::Arc::strong_count(&token), 1);
++        list.close();
 +    }
  }
  
@@ -10980,7 +14321,7 @@ index 6d2e49b..0a43b3f 100644
 +    }
  }
 diff --git a/crates/victory-gpu/src/list/thin.rs b/crates/victory-gpu/src/list/thin.rs
-index 2da9f16..90c61f4 100644
+index 2da9f16..4225e04 100644
 --- a/crates/victory-gpu/src/list/thin.rs
 +++ b/crates/victory-gpu/src/list/thin.rs
 @@ -155,8 +155,13 @@ impl Front {
@@ -11027,7 +14368,17 @@ index 2da9f16..90c61f4 100644
      inner: Mutex<Inner>,
      /// Translated to its end.
      done: AtomicBool,
-@@ -215,6 +233,11 @@ impl Recording {
+@@ -203,6 +221,9 @@ struct Inner {
+     chunks: VecDeque<Vec<u64>>,
+     /// Streams translated (commands may name places in them until the end).
+     kept: Vec<Vec<u64>>,
++    /// Owned FidelityFX contexts referenced by `FFX_DISPATCH` ops in this recording
++    /// so `ffxDestroyContext` while queued never causes a use-after-free.
++    ffx_contexts: Vec<Arc<crate::ffx::FfxContext>>,
+     /// It is among [`READY`] or being translated.
+     scheduled: bool,
+     /// The list of ours (0: none yet).
+@@ -215,6 +236,11 @@ impl Recording {
      fn new(kind: u32) -> Self {
          Recording {
              kind,
@@ -11039,17 +14390,47 @@ index 2da9f16..90c61f4 100644
              inner: Mutex::default(),
              done: AtomicBool::new(false),
              moved: Condvar::new(),
-@@ -254,7 +277,9 @@ impl Recording {
+@@ -239,6 +265,11 @@ impl Recording {
+         held(&self.inner).back as This
+     }
+ 
++    /// Looks up a FidelityFX context owned by this recording.
++    fn ffx_context(&self, idx: usize) -> Option<Arc<crate::ffx::FfxContext>> {
++        held(&self.inner).ffx_contexts.get(idx).cloned()
++    }
++
+     /// Translates what there is.
+     fn run(&self) {
+         loop {
+@@ -254,7 +285,14 @@ impl Recording {
                  (chunk, inner.back as This)
              };
              let began = std::time::Instant::now();
+-            let (calls, closed) = translate(back, &chunk, || self.abandoned.load(Acquire));
 +            let _prof_guard = crate::gpu_profile::enter_frame(self.frame);
-             let (calls, closed) = translate(back, &chunk, || self.abandoned.load(Acquire));
++            let (calls, closed) = translate(
++                back,
++                &chunk,
++                || self.abandoned.load(Acquire),
++                |idx| self.ffx_context(idx),
++            );
 +            drop(_prof_guard);
              STATS[0].fetch_add(calls, Relaxed);
              STATS[1].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
              let mut inner = held(&self.inner);
-@@ -316,15 +341,32 @@ fn start() {
+@@ -262,9 +300,11 @@ impl Recording {
+             if closed {
+                 inner.closed = true;
+                 let kept = std::mem::take(&mut inner.kept);
++                let ffx_done = std::mem::take(&mut inner.ffx_contexts);
+                 self.done.store(true, Release);
+                 self.moved.notify_all();
+                 drop(inner);
++                drop(ffx_done);
+                 give_back(kept);
+                 STATS[2].fetch_add(1, Relaxed);
+                 crate::queue::line_moved();
+@@ -316,15 +356,32 @@ fn start() {
          let worker = move || {
              crate::cores::keep_many_on_fast_cores("victory-list");
              crate::queue::no_drain_here();
@@ -11088,7 +14469,42 @@ index 2da9f16..90c61f4 100644
                  };
                  if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| recording.run())).is_err() {
                      crate::host::fail(format_args!("a thread that translates lists panicked"));
-@@ -558,8 +600,12 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) ->
+@@ -480,6 +537,34 @@ const TARGETS: u64 = after(13);
+ const CLEAR_RTV: u64 = after(14);
+ const CLEAR_DSV: u64 = after(15);
+ const COPY_TEXTURE: u64 = after(16);
++const FFX_DISPATCH: u64 = after(17);
++
++/// Records a FidelityFX upscale dispatch into a `VICTORY_THIN=1` list's stream,
++/// holding an `Arc` to `ctx` inside the `Recording` until translation completes.
++pub(crate) fn record_ffx_dispatch(
++    this: This,
++    ctx: Arc<crate::ffx::FfxContext>,
++    desc: &crate::ffx::DispatchUpscale,
++) -> bool {
++    if this.is_null() {
++        return false;
++    }
++    let front = front(this);
++    if front.closed {
++        return false;
++    }
++    let Some(recording) = &front.recording else {
++        return false;
++    };
++    let idx = {
++        let mut inner = held(&recording.inner);
++        let idx = inner.ffx_contexts.len() as u64;
++        inner.ffx_contexts.push(ctx);
++        idx
++    };
++    front.put_with(FFX_DISPATCH, &[idx], &[bytes_of(desc, 1)]);
++    true
++}
+ 
+ /// The bytes of `count` things at `items` (none if null).
+ fn bytes_of<'a, T>(items: *const T, count: usize) -> &'a [u8] {
+@@ -558,8 +643,12 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) ->
      }
      0
  }
@@ -11103,7 +14519,21 @@ index 2da9f16..90c61f4 100644
  }
  extern "system" fn viewports(this: This, count: u32, items: *const D3D12_VIEWPORT) {
      let count = if items.is_null() { 0 } else { count };
-@@ -730,7 +776,11 @@ fn translate(list: This, stream: &[u64], left: impl Fn() -> bool) -> (u64, bool)
+@@ -691,7 +780,12 @@ extern "system" fn copy_texture_region_x(
+ 
+ /// Makes the calls of a stream on `list`: how many, and whether the last one
+ /// closed it. Once `left` says so only what must not be lost is done.
+-fn translate(list: This, stream: &[u64], left: impl Fn() -> bool) -> (u64, bool) {
++fn translate(
++    list: This,
++    stream: &[u64],
++    left: impl Fn() -> bool,
++    ffx_ctx: impl Fn(usize) -> Option<Arc<crate::ffx::FfxContext>>,
++) -> (u64, bool) {
+     let (mut i, mut calls, mut closed) = (0, 0, false);
+     let mut skip = left();
+     while i < stream.len() {
+@@ -730,7 +824,11 @@ fn translate(list: This, stream: &[u64], left: impl Fn() -> bool) -> (u64, bool)
              BARRIER => {
                  super::barrier(list, n as u32, at_or(w, 1));
              }
@@ -11116,6 +14546,74 @@ index 2da9f16..90c61f4 100644
              VIEWPORTS => state::viewports(list, n as u32, at(w, 1, n)),
              SCISSORS => state::scissors(list, n as u32, at(w, 1, n)),
              BLEND_FACTOR => state::blend_factor(list, at(w, 1, n)),
+@@ -790,6 +888,13 @@ fn translate(list: This, stream: &[u64], left: impl Fn() -> bool) -> (u64, bool)
+                     at(w, 2 + 2 * step, boxed),
+                 );
+             }
++            FFX_DISPATCH => {
++                if let Some(ctx) = ffx_ctx(n) {
++                    // SAFETY: `record_ffx_dispatch` wrote a full `DispatchUpscale` after the context index.
++                    let desc = unsafe { *at_or::<crate::ffx::DispatchUpscale>(w, 1) };
++                    crate::ffx::dispatch_recorded(ctx, list, desc);
++                }
++            }
+             _ => {}
+         }
+     }
+@@ -920,4 +1025,53 @@ mod tests {
+         assert_eq!(kept[1], 2);
+         assert_eq!(record(0), [0; RECORD]);
+     }
++
++    /// `FFX_DISPATCH` encodes the `DispatchUpscale` payload verbatim and keeps
++    /// the `Arc<FfxContext>` alive inside `Recording` until dropped/abandoned.
++    #[test]
++    fn ffx_dispatch_round_trips_and_retains_context_lifetime() {
++        let ctx = crate::ffx::FfxContext::dummy_simple_for_test();
++        let mut f = Front::default();
++        let rec = Arc::new(Recording::new(0));
++        f.recording = Some(rec.clone());
++        // SAFETY: zeroed `DispatchUpscale` is valid POD.
++        let mut desc: crate::ffx::DispatchUpscale = unsafe { std::mem::zeroed() };
++        // Populate bytes uniquely across the struct to confirm verbatim copy.
++        let desc_bytes = unsafe {
++            std::slice::from_raw_parts_mut(
++                (&raw mut desc).cast::<u8>(),
++                size_of::<crate::ffx::DispatchUpscale>(),
++            )
++        };
++        for (i, b) in desc_bytes.iter_mut().enumerate() {
++            *b = ((i * 37 + 13) & 0xff) as u8;
++        }
++        let idx = {
++            let mut inner = held(&rec.inner);
++            let idx = inner.ffx_contexts.len() as u64;
++            inner.ffx_contexts.push(ctx.clone());
++            idx
++        };
++        f.put_with(FFX_DISPATCH, &[idx], &[bytes_of(&desc, 1)]);
++        assert_eq!(Arc::strong_count(&ctx), 2);
++        let s = std::mem::take(&mut f.words);
++        let expected_words = 1 + size_of::<crate::ffx::DispatchUpscale>().div_ceil(8);
++        assert_eq!((s[0] & 0xffff, (s[0] >> 16) as usize), (FFX_DISPATCH, expected_words));
++        assert_eq!(s[1], 0);
++        // SAFETY: bytes just serialized into `s[2..]`.
++        let decoded = unsafe { *at_or::<crate::ffx::DispatchUpscale>(&s[1..], 1) };
++        let decoded_bytes = unsafe {
++            std::slice::from_raw_parts(
++                (&raw const decoded).cast::<u8>(),
++                size_of::<crate::ffx::DispatchUpscale>(),
++            )
++        };
++        assert_eq!(decoded_bytes, desc_bytes);
++        assert!(rec.ffx_context(0).is_some());
++        assert!(rec.ffx_context(1).is_none());
++        // Abandoning/dropping `Front` + `Recording` releases the `Arc` with zero leak.
++        drop(f);
++        drop(rec);
++        assert_eq!(Arc::strong_count(&ctx), 1);
++    }
+ }
 diff --git a/crates/victory-gpu/src/list_copies.rs b/crates/victory-gpu/src/list_copies.rs
 new file mode 100644
 index 0000000..494ec1b

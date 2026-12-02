@@ -129,6 +129,8 @@ class TestPlayCommandArgs(unittest.TestCase):
             env["GRAPHICS_V5_HOME"] = str(state)
             env["GRAPHICS_V5_BOTTLES"] = str(bottles)
             env["GRAPHICS_V5_CROSSOVER_APP"] = str(cx_app)
+            for k in ("GRAPHICS_V5_GPTK_CX_ROOT", "GRAPHICS_V5_USE_STOCK_D3DM", "GRAPHICS_V5_FAST_SERVER"):
+                env.pop(k, None)
 
             res = subprocess.run(
                 ["bash", str(PLAY_COMMAND)],
@@ -159,6 +161,45 @@ class TestPlayCommandArgs(unittest.TestCase):
                 ],
             )
             self.assertFalse((state / "session.lock").exists())
+
+            # Opt-in --quality-1440p passes --console series-x against isolated -macos-perf state
+            perf_state = root / "Application Support" / "3r1" / "Graphics V5-macos-perf"
+            perf_bin = perf_state / "bin"
+            perf_bin.mkdir(parents=True)
+            perf_sums = []
+            for name in ("victory.exe", "dxcompiler.dll", "dxil.dll"):
+                payload = f"stub-{name}\n".encode()
+                (perf_bin / name).write_bytes(payload)
+                digest = hashlib.sha256(payload).hexdigest()
+                perf_sums.append(f"{digest}  {name}\n")
+            (perf_bin / "runtime.sha256").write_text("".join(perf_sums), encoding="utf-8")
+            (perf_state / "settings").write_text(f"{game_dir}\n{bottle}\n\n", encoding="utf-8")
+
+            res = subprocess.run(
+                ["bash", str(PLAY_COMMAND), "--quality-1440p"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
+            argv_perf = argv_dump.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(
+                argv_perf,
+                [
+                    "--bottle",
+                    bottle,
+                    "--no-update",
+                    "--cx-app",
+                    f"Z:{perf_bin}/victory.exe",
+                    "run",
+                    expected_game,
+                    "--console",
+                    "series-x",
+                    "--execute",
+                ],
+            )
+            self.assertFalse((perf_state / "session.lock").exists())
 
 
 if __name__ == "__main__":
