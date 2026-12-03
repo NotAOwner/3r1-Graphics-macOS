@@ -7,9 +7,10 @@ source "$ROOT/scripts/graphics-v5-common.sh"
 usage() {
     cat <<'USAGE'
 Uso: ./Setup.command --game-dir "/percorso/gioco" --dxc-dir "/percorso/DXC/bin/x64" [--bottle GraphicsV5] [--fast-server /percorso/wineserver]
-     ./Setup.command [--source-repo "/checkout/VIctory"] [--offline] [--macos-perf]
+     ./Setup.command [--source-repo "/checkout/VIctory"] [--offline] [--macos-perf | --wave13]
 Senza i percorsi, il setup li chiede nel Terminale. --offline richiede sorgente locale e dipendenze Cargo già in cache.
 --macos-perf applica anche le patch opzionali Rosetta wide-stores e ottimizzazioni CPU/UMA Apple Silicon.
+--wave13 crea un runtime sperimentale separato con le correzioni di sincronizzazione.
 USAGE
 }
 
@@ -20,6 +21,7 @@ FAST_SERVER=${GRAPHICS_V5_FAST_SERVER:-}
 SOURCE_REPO=$UPSTREAM
 OFFLINE=()
 MACOS_PERF=0
+WAVE13=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --game-dir|--dxc-dir|--bottle|--source-repo|--fast-server)
@@ -33,12 +35,13 @@ while [ "$#" -gt 0 ]; do
             esac
             shift 2 ;;
         --offline) OFFLINE=(--offline); shift ;;
+        --wave13) MACOS_PERF=1; WAVE13=1; shift ;;
         --macos-perf) MACOS_PERF=1; shift ;;
         --help|-h) usage; exit 0 ;;
         *) fail "Opzione sconosciuta: $1. Usa --help." ;;
     esac
 done
-select_runtime_profile "$MACOS_PERF"
+select_runtime_profile "$MACOS_PERF" "$WAVE13"
 if [ -z "$GAME_DIR" ]; then
     [ -t 0 ] || fail 'Indica --game-dir.'
     read -r -p 'Percorso assoluto della cartella del gioco: ' GAME_DIR
@@ -106,7 +109,9 @@ fi
 settings=$(mktemp "$STATE/settings.XXXXXXXX")
 printf '%s\n%s\n%s\n' "$GAME_DIR" "$BOTTLE" "$FAST_SERVER" > "$settings"
 /bin/mv -f "$settings" "$STATE/settings"
-if [ "$MACOS_PERF" -eq 1 ]; then
+if [ "$WAVE13" -eq 1 ]; then
+    printf 'Graphics V5 Wave 13 pronto. Esegui bash Play.command --wave13 --check.\n'
+elif [ "$MACOS_PERF" -eq 1 ]; then
     printf 'Graphics V5 macOS perf pronto. Esegui bash Play.command --macos-perf --check.\n'
 else
     printf 'Graphics V5 pronto. Apri Play.command oppure esegui ./Play.command --check.\n'

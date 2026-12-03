@@ -14,6 +14,7 @@ TELETUBBY_CLEARED=0
 PERF_OPTS_USED=0
 CHECK=0
 MACOS_PERF=0
+WAVE13=0
 FAST_SERVER=${GRAPHICS_V5_FAST_SERVER:-}
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -54,10 +55,11 @@ while [ "$#" -gt 0 ]; do
         --fast-server)
             [ "$#" -ge 2 ] && [ -n "$2" ] || fail 'Indica il percorso al wineserver.'
             FAST_SERVER=$2; shift 2 ;;
+        --wave13) MACOS_PERF=1; WAVE13=1; shift ;;
         --macos-perf) MACOS_PERF=1; shift ;;
         --check) CHECK=1; shift ;;
         --help|-h)
-            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--macos-perf [--sharp-30 | --quality-1440p | --quality-4k] [--console series-s|series-x] [--resolution 1920x1080|2560x1440|3840x2160] [--render-scale 0.35|0.4|0.5|0.67] [--texture-budget 85|70|55] [--metalfx 0|1] [--sharp 0.0..1.0] [--teletubby [purple|green|yellow|red|duo|off]]] [--check]\n'
+            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--macos-perf [--sharp-30 | --quality-1440p | --quality-4k] [--console series-s|series-x] [--resolution 1920x1080|2560x1440|3840x2160] [--render-scale 0.35|0.4|0.5|0.67] [--texture-budget 85|70|55] [--metalfx 0|1] [--sharp 0.0..1.0] [--teletubby [purple|green|yellow|red|duo|off]]] [--wave13] [--check]\n'
             exit 0 ;;
         *) fail "Opzione sconosciuta: $1. Usa --help." ;;
     esac
@@ -65,7 +67,7 @@ done
 if [ "$MACOS_PERF" -eq 0 ] && { [ "$PERF_OPTS_USED" -eq 1 ] || [ "$BUDGET" = "85" ]; }; then
     fail 'Le opzioni --console, --resolution, --render-scale, --metalfx, --sharp, --teletubby e --texture-budget 85 richiedono --macos-perf.'
 fi
-select_runtime_profile "$MACOS_PERF"
+select_runtime_profile "$MACOS_PERF" "$WAVE13"
 case "$CONSOLE" in series-s|series-x) ;; *) fail 'La console deve essere series-s o series-x.' ;; esac
 case "$RESOLUTION" in 1920x1080|2560x1440|3840x2160) ;; *) fail 'La risoluzione deve essere 1920x1080, 2560x1440 o 3840x2160.' ;; esac
 if [ "$MACOS_PERF" -eq 1 ]; then
@@ -169,6 +171,7 @@ if [ "$MACOS_PERF" -eq 1 ]; then
 else
     printf 'Graphics V5 | bottle %s | D3DMetal %s | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$BACKEND_LABEL" "$BUDGET"
 fi
+if [ "$WAVE13" -eq 1 ]; then printf 'Wave 13 correctness candidate (isolated runtime)\n'; fi
 [ "$CHECK" -eq 0 ] || exit 0
 
 umask 077

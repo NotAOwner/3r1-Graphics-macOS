@@ -138,3 +138,7 @@ Cerchiamo tester Apple Silicon: indica chip, RAM, versione macOS/CrossOver, back
 Grazie ai contributori di Leonida e VIctory, inclusa la [revisione VIctory fissata](https://github.com/Ahmet-Dedeler/VIctory/commit/d28238f9da092b4d6a851de01ff5191cfaf295c1), e ai progetti Wine, CrossOver e DirectX Shader Compiler. I componenti di terze parti conservano le rispettive licenze. Questo progetto non è affiliato a Rockstar Games o CodeWeavers.
 
 [GPL-3.0](LICENSE) · [Crediti upstream](README.upstream.md#credits)
+
+## Wave 13 — candidato sperimentale di correttezza
+
+Un profilo opzionale isolato interviene sugli errori delle fence, sulla durata dei descriptor e sul completamento degli upload. Vedi il [piano di validazione Wave 13](docs/graphics-v5-wave13-correctness.md). Compilazione Rust, verifica GPU e incremento FPS sono ancora da verificare; Wave 12 resta disponibile.

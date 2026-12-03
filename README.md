@@ -138,3 +138,7 @@ Apple Silicon testers are welcome: report chip, RAM, macOS/CrossOver versions, b
 Thanks to the Leonida and VIctory contributors, including the [pinned VIctory upstream revision](https://github.com/Ahmet-Dedeler/VIctory/commit/d28238f9da092b4d6a851de01ff5191cfaf295c1), and to the Wine, CrossOver and DirectX Shader Compiler projects. Third-party components retain their respective licenses. This project is not affiliated with Rockstar Games or CodeWeavers.
 
 [GPL-3.0](LICENSE) · [Original upstream credits](README.upstream.md#credits)
+
+## Wave 13 — experimental correctness candidate
+
+An isolated opt-in profile addresses tile-fence error handling, presentation descriptor ownership and upload completion. See the [Wave 13 validation plan](docs/graphics-v5-wave13-correctness.md). Rust build, GPU validation and FPS gains are pending; Wave 12 remains available.

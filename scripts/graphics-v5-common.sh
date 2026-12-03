@@ -47,6 +47,11 @@ select_runtime_profile() {
         STATE="${STATE}-macos-perf"
         BIN="$STATE/bin"
         PATCHES="$PATCHES docs/graphics-v5-rosetta-wide-stores.patch docs/graphics-v5-macos-perf.patch"
+        if [ "${2:-0}" -eq 1 ]; then
+            STATE="${STATE}-wave13"
+            BIN="$STATE/bin"
+            PATCHES="$PATCHES docs/graphics-v5-wave13-correctness.patch"
+        fi
     fi
 }
 
