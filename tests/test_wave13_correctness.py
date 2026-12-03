@@ -67,7 +67,11 @@ class Wave13Tests(unittest.TestCase):
                 p.write_bytes(payload.encode("utf-8"))
                 before[name] = p.read_bytes()
             for args in (["--check"], [], ["--reverse", "--check"], ["--reverse"]):
-                subprocess.run(["git", "apply", *args, str(W13)], cwd=root, check=True, capture_output=True)
+                # Preserve the LF fixture bytes even on Windows runners with autocrlf=true.
+                subprocess.run(
+                    ["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "apply", *args, str(W13)],
+                    cwd=root, check=True, capture_output=True,
+                )
             for name, payload in before.items():
                 self.assertEqual((root / name).read_bytes(), payload)
 
