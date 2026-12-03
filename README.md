@@ -1,5 +1,3 @@
-<p align="center"><sub><strong>3r1 / GRAPHICS ENGINEERING RESEARCH</strong></sub></p>
-
 <h1 align="center">3r1 Graphics macOS</h1>
 
 <p align="center"><strong>Graphics compatibility and performance engineering on Apple Silicon</strong><br>
