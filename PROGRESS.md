@@ -1,5 +1,9 @@
 # macOS progress
 
+## Public development · 3 December 2026
+
+Yomariano's [PR #43](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/43) is merged: optional texture/MUV overrides and procedural skin example. Contributor reports 16 Rust and 11 Python skin tests passing and live M5 Pro validation; no new FPS figure. [Wave 13 / PR #44](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/44) remains draft; the Windows structural-test LF/CRLF issue has a proposed fix, with CI and full build/GPU validation pending. Keep the standard profile and Wave 12 separate.
+
 ## Graphics V10.24.1 recovery and profiling · 2 December 2026
 
 The isolated recovery booted to visible dock rendering on M1 Max. The recovery log reported a 6.1 host FPS median in high-draw windows. Separate CPU and Metal captures showed substantial compute activity and partial GPU attribution. [Measurements, provenance and acceptance criteria](docs/graphics-v10-24-1-m1-max-2026-12-02.md).
