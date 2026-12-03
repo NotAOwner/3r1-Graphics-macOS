@@ -1,4 +1,5 @@
 """Wave 13 game-free structural regression tests (not GPU validation)."""
+import os
 import re
 import shutil
 import subprocess
@@ -63,7 +64,7 @@ class Wave13Tests(unittest.TestCase):
                 p = root / name
                 p.parent.mkdir(parents=True, exist_ok=True)
                 payload = "\n".join(known.get(i, "// sparse fixture") for i in range(1, max(known) + 1)) + "\n"
-                p.write_text(payload, encoding="utf-8")
+                p.write_bytes(payload.encode("utf-8"))
                 before[name] = p.read_bytes()
             for args in (["--check"], [], ["--reverse", "--check"], ["--reverse"]):
                 subprocess.run(["git", "apply", *args, str(W13)], cwd=root, check=True, capture_output=True)
@@ -81,13 +82,13 @@ class Wave13Tests(unittest.TestCase):
         self.assertNotIn("PRIMARY_QUEUE", added)
 
     def test_profile_isolation(self):
-        if not shutil.which("bash"):
-            self.skipTest("bash unavailable")
+        if os.name != "posix" or not shutil.which("bash"):
+            self.skipTest("POSIX Bash required for launcher profile")
         common = ROOT / "scripts/graphics-v5-common.sh"
         def profile(perf, wave):
             result = subprocess.run(
                 ["bash", "-c", 'source "$1"; select_runtime_profile "$2" "$3"; printf "%s\\n%s\\n" "$STATE" "$PATCHES"', "_", str(common), str(perf), str(wave)],
-                env={**__import__("os").environ, "GRAPHICS_V5_HOME": "/synthetic/base"},
+                env={**os.environ, "GRAPHICS_V5_HOME": "/synthetic/base"},
                 check=True, capture_output=True, text=True,
             ).stdout.splitlines()
             return result
