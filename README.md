@@ -1,8 +1,23 @@
-# 3r1 Graphics macOS
+<p align="center"><sub><strong>3r1 / GRAPHICS ENGINEERING RESEARCH</strong></sub></p>
 
-**Experimental Apple Silicon compatibility and performance research — Graphics V5 + Waves 7–12, VIctory-first, D3DMetal-first.**
+<h1 align="center">3r1 Graphics macOS</h1>
 
-[Italiano](README.it.md) · [English tutorial](docs/graphics-v5-tutorial.md) · [Tutorial italiano](docs/graphics-v5-tutorial.it.md) · [Roadmap](ROADMAP.md) · [Progress](PROGRESS.md) · [CI](https://github.com/fabriziodee/3r1-Graphics-macOS/actions)
+<p align="center"><strong>Graphics compatibility and performance engineering on Apple Silicon</strong><br>
+VIctory · CrossOver · D3DMetal</p>
+
+<p align="center">
+  <a href="#requirements-and-quick-start"><img src="https://img.shields.io/badge/Platform-Apple%20Silicon-374151?style=flat-square" alt="Platform: Apple Silicon"></a>
+  <a href="docs/graphics-v5-experimental.md"><img src="https://img.shields.io/badge/Public%20profile-Waves%207%E2%80%9312-2563eb?style=flat-square" alt="Public profile: Waves 7–12"></a>
+  <a href="ROADMAP.md"><img src="https://img.shields.io/badge/Status-Experimental-b45309?style=flat-square" alt="Status: Experimental"></a>
+</p>
+<p align="center">
+  <a href="https://github.com/fabriziodee/3r1-Graphics-macOS/actions/workflows/ci.yml"><img src="https://github.com/fabriziodee/3r1-Graphics-macOS/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/fabriziodee/3r1-Graphics-macOS/actions/workflows/no-game-data.yml"><img src="https://github.com/fabriziodee/3r1-Graphics-macOS/actions/workflows/no-game-data.yml/badge.svg?branch=main" alt="No Game Data"></a>
+  <a href="https://github.com/fabriziodee/3r1-Graphics-macOS/stargazers"><img src="https://img.shields.io/github/stars/fabriziodee/3r1-Graphics-macOS?style=flat-square&color=64748b" alt="GitHub stars"></a>
+</p>
+
+<p align="center"><a href="README.it.md">Italiano</a> · <a href="docs/graphics-v5-tutorial.md">English guide</a> · <a href="docs/graphics-v5-tutorial.it.md">Guida IT</a> · <a href="PROGRESS.md">Progress</a> · <a href="ROADMAP.md">Roadmap</a> · <a href="https://github.com/fabriziodee/3r1-Graphics-macOS/actions">CI</a></p>
+<p align="center">Companion project: <a href="https://github.com/fabriziodee/3r1-Native-Metal">Native Metal</a> · <a href="SECURITY.md">Security</a></p>
 
 > [!IMPORTANT]
 > **Anti-piracy policy.** This project is dedicated to lawful interoperability and graphics engineering research.
