@@ -1,6 +1,6 @@
 # Wave 13 — GPU correctness candidate
 
-**Status:** source changes and static patch validation only; full Rust compilation, physical GPU execution and performance are pending. This is not a release or a claim of 30 FPS. Based on Yomariano's merged Wave 12 and #43, repository revision `46c6740204f5fc93bde6bcf309a5d9e31b46da4e`. The existing four-patch chain and default launcher are unchanged.
+**Status:** the public five-patch chain applies to the pinned VIctory source. Its Rust build, GPU validation and gameplay performance remain open. A different local Wave 13 build is recorded below. Based on Yomariano's merged Wave 12 and #43, repository revision `46c6740204f5fc93bde6bcf309a5d9e31b46da4e`. The existing four-patch chain and default launcher are unchanged.
 
 ## Changes
 
@@ -10,7 +10,18 @@
 
 ## Isolated profile
 
-Use `bash Setup.command --wave13` with the same authorized local inputs as the normal setup, then `bash Play.command --wave13 --check`. The usual performance flags can be combined with `--wave13`. State, build, binaries and caches live under the separate `-macos-perf-wave13` suffix. No existing caches, binaries, or saves are deleted or copied. The selected CrossOver bottle is still shared unless you explicitly select a separate bottle at setup; do not run both profiles in that bottle concurrently. For 32 GB start with Series S, 1080p, 0.5 render scale and texture budget 55 or 70; keep skin overrides off. Avoid assuming MetalFX availability from a launcher banner.
+Use `bash Setup.command --wave13 --require-gptk4` with the same authorized local inputs as the normal setup, then `bash Play.command --wave13 --check`. The saved GPTK requirement rejects D3DMetal 3, unknown versions and missing libraries before launch. The usual performance flags can be combined with `--wave13`. State, build, binaries and caches live under the separate `-macos-perf-wave13` suffix. No existing caches, binaries, or saves are deleted or copied. The selected CrossOver bottle is still shared unless you explicitly select a separate bottle at setup; do not run both profiles in that bottle concurrently. For 32 GB start with Series S, 1080p, 0.5 render scale and texture budget 55 or 70; keep skin overrides off. Avoid assuming MetalFX availability from a launcher banner.
+
+## Local M1 Max checkpoint
+
+The local build log records a Windows x64 release build in 56.70 s with 11 warnings. Its executable SHA-256 is `8a632cf8765b690c79de79039a833dfef2ffa839b306f22372fe368c58c34de0`. Applying the four public patches to the pinned VIctory source and then applying the following two local patches, in order, reconstructed the checked-out build source with no source differences:
+
+| Local patch | SHA-256 |
+| --- | --- |
+| `graphics-wave12-local-baseline.patch` | `f28f4be2122901830ddba659945e10c5230b1f05a4e185971953eab4626723ec` |
+| `graphics-wave13-local-integration.patch` | `a40713f026a9f75ee8e0f0e67a0d5748d61118505c4a183b63a47370b23ce18d` |
+
+The local baseline contains memory telemetry and a retirement queue. It also removes the #43 texture override and changes descriptor synchronization, staging and shadow tracking. The local Wave 13 patch omits the RGBA8 upload guard because its target function is absent. Those local patches remain outside the public setup chain pending focused integration and GPU validation. The verification reconstructed the source and checked the existing executable hash. Binary reproducibility, visual correctness and gameplay FPS still need measurement.
 
 ## Required gates
 

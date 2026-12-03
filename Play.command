@@ -15,6 +15,7 @@ PERF_OPTS_USED=0
 CHECK=0
 MACOS_PERF=0
 WAVE13=0
+REQUIRE_GPTK4=0
 FAST_SERVER=${GRAPHICS_V5_FAST_SERVER:-}
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -57,9 +58,10 @@ while [ "$#" -gt 0 ]; do
             FAST_SERVER=$2; shift 2 ;;
         --wave13) MACOS_PERF=1; WAVE13=1; shift ;;
         --macos-perf) MACOS_PERF=1; shift ;;
+        --require-gptk4) REQUIRE_GPTK4=1; shift ;;
         --check) CHECK=1; shift ;;
         --help|-h)
-            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--macos-perf [--sharp-30 | --quality-1440p | --quality-4k] [--console series-s|series-x] [--resolution 1920x1080|2560x1440|3840x2160] [--render-scale 0.35|0.4|0.5|0.67] [--texture-budget 85|70|55] [--metalfx 0|1] [--sharp 0.0..1.0] [--teletubby [purple|green|yellow|red|duo|off]]] [--wave13] [--check]\n'
+            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--macos-perf [--sharp-30 | --quality-1440p | --quality-4k] [--console series-s|series-x] [--resolution 1920x1080|2560x1440|3840x2160] [--render-scale 0.35|0.4|0.5|0.67] [--texture-budget 85|70|55] [--metalfx 0|1] [--sharp 0.0..1.0] [--teletubby [purple|green|yellow|red|duo|off]]] [--wave13] [--require-gptk4] [--check]\n'
             exit 0 ;;
         *) fail "Opzione sconosciuta: $1. Usa --help." ;;
     esac
@@ -94,39 +96,17 @@ SHARP_VALID=$(LC_ALL=C /usr/bin/awk -v s="$SHARP" 'BEGIN {
 SHARP_ON=$(LC_ALL=C /usr/bin/awk -v s="$SHARP" 'BEGIN { print (s + 0 > 0) ? "1" : "0"; }')
 [ -f "$STATE/settings" ] || fail 'Prima esegui Setup.command.'
 {
-    IFS= read -r GAME_DIR
-    IFS= read -r BOTTLE &&
-        { IFS= read -r SAVED_FAST_SERVER || SAVED_FAST_SERVER=; }
-} < "$STATE/settings" || fail 'Configurazione incompleta. Riesegui Setup.command.'
+    IFS= read -r GAME_DIR &&
+    IFS= read -r BOTTLE || fail 'Configurazione incompleta. Riesegui Setup.command.'
+    IFS= read -r SAVED_FAST_SERVER || SAVED_FAST_SERVER=
+    IFS= read -r SAVED_BACKEND_REQUIREMENT || SAVED_BACKEND_REQUIREMENT=
+} < "$STATE/settings"
 FAST_SERVER=${FAST_SERVER:-$SAVED_FAST_SERVER}
+if [ "$SAVED_BACKEND_REQUIREMENT" = require-gptk4 ]; then REQUIRE_GPTK4=1; fi
 validate_inputs
 read_runtime
 validate_fastwine
-GPTK_OVERLAY_CX_ROOT=${GRAPHICS_V5_GPTK_CX_ROOT:-}
-if [ -n "$GPTK_OVERLAY_CX_ROOT" ]; then
-    case "$GPTK_OVERLAY_CX_ROOT" in
-        *$'\n'*|*$'\r'*) fail 'GRAPHICS_V5_GPTK_CX_ROOT deve stare su una sola riga.' ;;
-        /*) ;;
-        *) fail 'GRAPHICS_V5_GPTK_CX_ROOT deve essere un percorso assoluto.' ;;
-    esac
-    [ -f "$GPTK_OVERLAY_CX_ROOT/lib64/apple_gptk/external/libd3dshared.dylib" ] &&
-    [ -f "$GPTK_OVERLAY_CX_ROOT/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist" ] ||
-        fail "Overlay D3DMetal incompleto: $GPTK_OVERLAY_CX_ROOT."
-elif [ "${GRAPHICS_V5_USE_STOCK_D3DM:-0}" != "1" ]; then
-    DEFAULT_GPTK_OVERLAY="$(dirname "$STATE")/cxroot-gptk4"
-    if [ -f "$DEFAULT_GPTK_OVERLAY/lib64/apple_gptk/external/libd3dshared.dylib" ] &&
-       [ -f "$DEFAULT_GPTK_OVERLAY/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist" ]; then
-        GPTK_OVERLAY_CX_ROOT=$DEFAULT_GPTK_OVERLAY
-    fi
-fi
-# Detect the selected backend, not the bundled backend when an overlay is active.
-D3DM_ROOT=${GPTK_OVERLAY_CX_ROOT:-$CX_ROOT}
-D3DM_PLIST="$D3DM_ROOT/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist"
-# PlistBuddy prints "File Doesn't Exist, Will Create: <path>" on stdout for a missing file: read only an existing
-# plist and keep only a value that looks like a version, so a missing one is "unknown" rather than that message.
-D3DM_VER=
-[ ! -f "$D3DM_PLIST" ] || D3DM_VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$D3DM_PLIST" 2>/dev/null || printf '')
-case "$D3DM_VER" in [0-9]*) ;; *) D3DM_VER= ;; esac
+select_d3dmetal "$REQUIRE_GPTK4"
 D3DM_IS_3=0
 case "$D3DM_VER" in 3|3.*) D3DM_IS_3=1 ;; esac
 BACKEND_LABEL=${D3DM_VER:-unknown}
@@ -134,7 +114,7 @@ if [ -n "$GPTK_OVERLAY_CX_ROOT" ]; then BACKEND_LABEL="$BACKEND_LABEL (overlay)"
 if [ "$D3DM_IS_3" -eq 1 ]; then BACKEND_LABEL="$BACKEND_LABEL (compat mode)"; fi
 METALFX_ACTIVE=0
 if [ "$MACOS_PERF" -eq 1 ] && [ "$METALFX" -eq 1 ]; then
-    if [ "$D3DM_IS_3" -eq 0 ] &&
+    if [ "$D3DM_IS_4" -eq 1 ] &&
        [ -e "$D3DM_ROOT/lib64/apple_gptk/wine/x86_64-windows/nvngx.dll" ] &&
        [ -e "$D3DM_ROOT/lib64/apple_gptk/wine/x86_64-unix/nvngx.so" ]; then
         METALFX_ACTIVE=1
@@ -172,7 +152,14 @@ else
     printf 'Graphics V5 | bottle %s | D3DMetal %s | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$BACKEND_LABEL" "$BUDGET"
 fi
 if [ "$WAVE13" -eq 1 ]; then printf 'Wave 13 correctness candidate (isolated runtime)\n'; fi
-[ "$CHECK" -eq 0 ] || exit 0
+if [ "$CHECK" -eq 1 ]; then
+    if [ -n "$FAST_SERVER" ]; then
+        printf 'FastWine: configurato per CrossOver 26.3.\n'
+    else
+        printf 'FastWine: non configurato.\n'
+    fi
+    exit 0
+fi
 
 umask 077
 mkdir -p "$STATE/cache" "$STATE/data" "$STATE/logs"

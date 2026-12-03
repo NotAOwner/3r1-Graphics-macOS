@@ -87,6 +87,8 @@ bash Play.command
 
 Il setup compila il runtime e salva i percorsi. Per le sessioni successive usa Play.command. I file di gioco rimangono nella posizione originale; cache e log rimangono locali. FastWine è facoltativo.
 
+Usa `--require-gptk4` con Setup.command per salvare il requisito GPTK 4 per gli avvii successivi. La stessa opzione funziona con Play.command per una singola sessione. Il launcher controlla la versione di D3DMetal selezionata e la presenza delle librerie. `Play.command --wave13 --require-gptk4 --check` indica anche se FastWine è configurato.
+
 ## Architettura e profilo Graphics V5
 
 | Componente | Configurazione |
