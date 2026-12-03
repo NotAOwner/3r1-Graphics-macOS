@@ -9,6 +9,8 @@ RESOLUTION=1920x1080
 RENDER_SCALE=0.5
 METALFX=0
 SHARP=0
+TELETUBBY=off
+TELETUBBY_CLEARED=0
 PERF_OPTS_USED=0
 CHECK=0
 MACOS_PERF=0
@@ -39,19 +41,29 @@ while [ "$#" -gt 0 ]; do
         --sharp)
             [ "$#" -ge 2 ] || fail 'Indica un valore tra 0.0 e 1.0 per --sharp.'
             SHARP=$2; PERF_OPTS_USED=1; shift 2 ;;
+        --teletubby)
+            if [ "$#" -ge 2 ] && [ "${2#-}" = "$2" ]; then
+                TELETUBBY=$2; shift 2
+            else
+                TELETUBBY=purple; shift
+            fi
+            case "$TELETUBBY" in
+                off|0|'') TELETUBBY=off; TELETUBBY_CLEARED=1 ;;
+                *) PERF_OPTS_USED=1; TELETUBBY_CLEARED=0 ;;
+            esac ;;
         --fast-server)
             [ "$#" -ge 2 ] && [ -n "$2" ] || fail 'Indica il percorso al wineserver.'
             FAST_SERVER=$2; shift 2 ;;
         --macos-perf) MACOS_PERF=1; shift ;;
         --check) CHECK=1; shift ;;
         --help|-h)
-            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--macos-perf [--sharp-30 | --quality-1440p | --quality-4k] [--console series-s|series-x] [--resolution 1920x1080|2560x1440|3840x2160] [--render-scale 0.35|0.4|0.5|0.67] [--texture-budget 85|70|55] [--metalfx 0|1] [--sharp 0.0..1.0]] [--check]\n'
+            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--macos-perf [--sharp-30 | --quality-1440p | --quality-4k] [--console series-s|series-x] [--resolution 1920x1080|2560x1440|3840x2160] [--render-scale 0.35|0.4|0.5|0.67] [--texture-budget 85|70|55] [--metalfx 0|1] [--sharp 0.0..1.0] [--teletubby [purple|green|yellow|red|duo|off]]] [--check]\n'
             exit 0 ;;
         *) fail "Opzione sconosciuta: $1. Usa --help." ;;
     esac
 done
 if [ "$MACOS_PERF" -eq 0 ] && { [ "$PERF_OPTS_USED" -eq 1 ] || [ "$BUDGET" = "85" ]; }; then
-    fail 'Le opzioni --console, --resolution, --render-scale, --metalfx, --sharp e --texture-budget 85 richiedono --macos-perf.'
+    fail 'Le opzioni --console, --resolution, --render-scale, --metalfx, --sharp, --teletubby e --texture-budget 85 richiedono --macos-perf.'
 fi
 select_runtime_profile "$MACOS_PERF"
 case "$CONSOLE" in series-s|series-x) ;; *) fail 'La console deve essere series-s o series-x.' ;; esac
@@ -69,6 +81,10 @@ case "$RENDER_SCALE" in
     *) fail 'La scala render deve essere 0.35, 0.4, 0.5 o 0.67.' ;;
 esac
 case "$METALFX" in 0|1) ;; *) fail 'Il valore di --metalfx deve essere 0 o 1.' ;; esac
+case "$TELETUBBY" in
+    off|purple|green|yellow|red|duo) ;;
+    *) fail 'Il valore di --teletubby deve essere purple, green, yellow, red, duo o off.' ;;
+esac
 SHARP_VALID=$(LC_ALL=C /usr/bin/awk -v s="$SHARP" 'BEGIN {
     if (s ~ /^([0-9]+(\.[0-9]+)?|\.[0-9]+)$/ && s + 0 >= 0 && s + 0 <= 1) print "1"; else print "0";
 }')
@@ -124,11 +140,32 @@ if [ "$MACOS_PERF" -eq 1 ] && [ "$METALFX" -eq 1 ]; then
         printf 'Avviso: MetalFX 4 non disponibile (richiede --macos-perf + D3DMetal 4 + nvngx.dll/nvngx.so): fallback a TAA2U interno.\n' >&2
     fi
 fi
+OPT_TEX_OVERRIDE=${VICTORY_TEX_OVERRIDE:-}
+if [ "$TELETUBBY_CLEARED" -eq 1 ]; then
+    OPT_TEX_OVERRIDE=""
+fi
+TEX_OVERRIDE_WIN=""
+SKIN_LABEL=""
+if [ "$MACOS_PERF" -eq 1 ]; then
+    if [ "$TELETUBBY" != "off" ]; then
+        TELETUBBY_DIR="$STATE/skins/teletubby-$TELETUBBY"
+        TEX_OVERRIDE_WIN="Z:$TELETUBBY_DIR"
+        SKIN_LABEL=" | Teletubby ($TELETUBBY)"
+    elif [ -n "$OPT_TEX_OVERRIDE" ] && [ "$OPT_TEX_OVERRIDE" != "0" ]; then
+        case "$OPT_TEX_OVERRIDE" in
+            *$'\n'*|*$'\r'*) fail 'VICTORY_TEX_OVERRIDE deve stare su una sola riga.' ;;
+            [A-Za-z]:*) TEX_OVERRIDE_WIN="$OPT_TEX_OVERRIDE" ;;
+            /*)         TEX_OVERRIDE_WIN="Z:$OPT_TEX_OVERRIDE" ;;
+            *)          TEX_OVERRIDE_WIN="Z:$(pwd -P)/$OPT_TEX_OVERRIDE" ;;
+        esac
+        SKIN_LABEL=" | TexOverride"
+    fi
+fi
 if [ "$MACOS_PERF" -eq 1 ]; then
     if [ "$METALFX_ACTIVE" -eq 1 ]; then UPSCALER_LABEL="MetalFX 4"; else UPSCALER_LABEL="TAA2U"; fi
     if [ "$SHARP_ON" -eq 1 ]; then SHARP_LABEL=" | RCAS $SHARP"; else SHARP_LABEL=""; fi
-    printf 'Graphics V5 (--macos-perf | %s) | bottle %s | D3DMetal %s | %s | render %s%% | %s%s | texture %s%%\n' \
-        "$CONSOLE" "$BOTTLE" "$BACKEND_LABEL" "$RESOLUTION" "$RENDER_PCT" "$UPSCALER_LABEL" "$SHARP_LABEL" "$BUDGET"
+    printf 'Graphics V5 (--macos-perf | %s) | bottle %s | D3DMetal %s | %s | render %s%% | %s%s%s | texture %s%%\n' \
+        "$CONSOLE" "$BOTTLE" "$BACKEND_LABEL" "$RESOLUTION" "$RENDER_PCT" "$UPSCALER_LABEL" "$SHARP_LABEL" "$SKIN_LABEL" "$BUDGET"
 else
     printf 'Graphics V5 | bottle %s | D3DMetal %s | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$BACKEND_LABEL" "$BUDGET"
 fi
@@ -139,11 +176,24 @@ mkdir -p "$STATE/cache" "$STATE/data" "$STATE/logs"
 lock="$STATE/session.lock"
 mkdir "$lock" 2>/dev/null || fail "Una sessione è già aperta, oppure è rimasto $lock dopo un arresto forzato."
 trap 'rmdir "$lock"' EXIT
+if [ "$TELETUBBY" != "off" ]; then
+    TELETUBBY_PACK_VER=$(/usr/bin/awk -F= '/^PACK_VERSION[[:space:]]*=/ { gsub(/[[:space:]]/, "", $2); print $2; exit }' "$ROOT/tools/teletubby_skin.py")
+    if [ ! -f "$TELETUBBY_DIR/manifest.txt" ] ||
+       [ "$ROOT/tools/teletubby_skin.py" -nt "$TELETUBBY_DIR/manifest.txt" ] ||
+       [ "$ROOT/tools/ttpf_mips.py" -nt "$TELETUBBY_DIR/manifest.txt" ] ||
+       [ -z "$TELETUBBY_PACK_VER" ] ||
+       ! /usr/bin/grep -Fqx "# teletubby_skin_version=${TELETUBBY_PACK_VER}" "$TELETUBBY_DIR/manifest.txt"; then
+        printf 'Generazione skin Teletubby (%s) in %s...\n' "$TELETUBBY" "$TELETUBBY_DIR"
+        /usr/bin/python3 -I "$ROOT/tools/teletubby_skin.py" \
+            --game-dir "$GAME_DIR" --out-dir "$TELETUBBY_DIR" --color "$TELETUBBY" ||
+            fail "Generazione skin Teletubby ($TELETUBBY) fallita."
+    fi
+fi
 log=$(mktemp "$STATE/logs/graphics-v5-$(date +%Y%m%d-%H%M%S).XXXXXXXX")
 printf 'Log: %s\n' "$log"
 
 # Ignore inherited profile overrides so the published settings are reproducible
-# (preserve explicit VICTORY_FPS_LIMIT only for the opt-in --macos-perf profile).
+# (preserve explicit VICTORY_FPS_LIMIT and VICTORY_TEX_OVERRIDE only for the opt-in --macos-perf profile).
 OPT_FPS_LIMIT=${VICTORY_FPS_LIMIT:-}
 for key in ${!VICTORY_@}; do unset "$key"; done
 unset D3DM_ENABLE_METALFX
@@ -180,6 +230,9 @@ if [ "$MACOS_PERF" -eq 1 ]; then
     export VICTORY_ALIAS_HOLES=1 VICTORY_RELAY=1 VICTORY_RDNA_FLOAT=15
     if [ "$SHARP_ON" -eq 1 ]; then
         export VICTORY_PRESENT_SHARP="$SHARP"
+    fi
+    if [ -n "$TEX_OVERRIDE_WIN" ]; then
+        export VICTORY_TEX_OVERRIDE="$TEX_OVERRIDE_WIN"
     fi
     if [ -n "$OPT_FPS_LIMIT" ]; then
         case "$OPT_FPS_LIMIT" in

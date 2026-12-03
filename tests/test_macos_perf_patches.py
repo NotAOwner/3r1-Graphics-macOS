@@ -90,6 +90,10 @@ class TestMacosPerfPatches(unittest.TestCase):
         self.assertIn("SameAsMain", perf_text)
         self.assertIn("commit_null", perf_text)
         self.assertIn("release_dynamic_batch", perf_text)
+        self.assertIn("+++ b/crates/victory-gpu/src/tex_override.rs", perf_text)
+        self.assertIn("VICTORY_TEX_OVERRIDE", perf_text)
+        self.assertIn("MUV_BUFFER_LEN", perf_text)
+        self.assertIn("bind_permanent_rgba8_srv", perf_text)
         self.assertIn("+++ b/crates/victory-shader/src/emit/lower.rs", perf_text)
         self.assertIn("+++ b/crates/victory-shader/src/emit/intersect.rs", perf_text)
         self.assertIn("+++ b/crates/victory-shader/src/emit/bitcode/opt.rs", perf_text)
@@ -146,12 +150,19 @@ class TestMacosPerfPatches(unittest.TestCase):
             env["GRAPHICS_V5_HOME"] = str(state)
             env["GRAPHICS_V5_BOTTLES"] = str(bottles)
             env["GRAPHICS_V5_CROSSOVER_APP"] = str(cx_app)
-            for k in ("VICTORY_FPS_LIMIT", "GRAPHICS_V5_GPTK_CX_ROOT", "GRAPHICS_V5_USE_STOCK_D3DM", "GRAPHICS_V5_FAST_SERVER"):
+            for k in (
+                "VICTORY_FPS_LIMIT",
+                "VICTORY_TEX_OVERRIDE",
+                "GRAPHICS_V5_GPTK_CX_ROOT",
+                "GRAPHICS_V5_USE_STOCK_D3DM",
+                "GRAPHICS_V5_FAST_SERVER",
+            ):
                 env.pop(k, None)
 
-            # Default profile: unchanged (even if VICTORY_FPS_LIMIT is set in caller env)
+            # Default profile: unchanged (even if VICTORY_FPS_LIMIT / VICTORY_TEX_OVERRIDE are set in caller env)
             default_call_env = env.copy()
             default_call_env["VICTORY_FPS_LIMIT"] = "0"
+            default_call_env["VICTORY_TEX_OVERRIDE"] = "/tmp/should-be-stripped"
             res = subprocess.run(
                 ["bash", str(PLAY_COMMAND)],
                 env=default_call_env,
@@ -168,6 +179,7 @@ class TestMacosPerfPatches(unittest.TestCase):
             self.assertNotIn("VICTORY_RELAY=1\n", default_env)
             self.assertNotIn("VICTORY_RDNA_FLOAT=", default_env)
             self.assertNotIn("VICTORY_FPS_LIMIT=", default_env)
+            self.assertNotIn("VICTORY_TEX_OVERRIDE=", default_env)
 
             # Opt-in --macos-perf profile (isolated sibling state, title 30 FPS cap honored by default)
             res = subprocess.run(
@@ -213,14 +225,16 @@ class TestMacosPerfPatches(unittest.TestCase):
             self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
             self.assertIn("VICTORY_FPS_LIMIT=0\n", env_dump.read_text(encoding="utf-8"))
 
-            # Baseline rejects Wave 11 opt-in flags without --macos-perf
+            # Baseline rejects Wave 11 / runtime-override opt-in flags without --macos-perf
             for bad_args in (
                 ["--console", "series-x", "--check"],
                 ["--metalfx", "1", "--check"],
                 ["--sharp", "0.2", "--check"],
+                ["--teletubby", "purple", "--check"],
                 ["--texture-budget", "85", "--check"],
                 ["--macos-perf", "--sharp", "1.5", "--check"],
                 ["--macos-perf", "--sharp", "NaN", "--check"],
+                ["--macos-perf", "--teletubby", "bogus", "--check"],
             ):
                 res = subprocess.run(
                     ["bash", str(PLAY_COMMAND), *bad_args],
@@ -332,6 +346,63 @@ class TestMacosPerfPatches(unittest.TestCase):
             self.assertIn("VICTORY_RENDER_SCALE=0.67\n", s30)
             self.assertIn("VICTORY_PRESENT_SHARP=0.35\n", s30)
             self.assertIn("VICTORY_FFX_METALFX=1\n", s30)
+            self.assertNotIn("VICTORY_TEX_OVERRIDE=", s30)
+
+            # Opt-in --teletubby check and launch with pre-generated current-version manifest
+            res = subprocess.run(
+                ["bash", str(PLAY_COMMAND), "--quality-1440p", "--teletubby", "green", "--check"],
+                env=mfx_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
+            self.assertIn("Teletubby (green)", res.stdout)
+
+            skin_dir = perf_state / "skins" / "teletubby-green"
+            skin_dir.mkdir(parents=True)
+            manifest = skin_dir / "manifest.txt"
+            # Read PACK_VERSION directly from tools/teletubby_skin.py so the test never drifts.
+            pack_ver = None
+            for line in (REPO_ROOT / "tools" / "teletubby_skin.py").read_text(encoding="utf-8").splitlines():
+                if line.startswith("PACK_VERSION"):
+                    pack_ver = line.split("=", 1)[1].strip()
+                    break
+            self.assertTrue(pack_ver)
+            manifest.write_text(f"# teletubby_skin_version={pack_ver}\n", encoding="utf-8")
+            res = subprocess.run(
+                ["bash", str(PLAY_COMMAND), "--quality-1440p", "--teletubby", "green"],
+                env=mfx_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
+            tt_env = env_dump.read_text(encoding="utf-8")
+            self.assertIn(f"VICTORY_TEX_OVERRIDE=Z:{skin_dir}\n", tt_env)
+
+            # Custom VICTORY_TEX_OVERRIDE passes through under --macos-perf and is cleared by --teletubby off
+            custom_env = env.copy()
+            custom_env["VICTORY_TEX_OVERRIDE"] = str(root / "custom-pack")
+            res = subprocess.run(
+                ["bash", str(PLAY_COMMAND), "--macos-perf"],
+                env=custom_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
+            self.assertIn(f"VICTORY_TEX_OVERRIDE=Z:{root / 'custom-pack'}\n", env_dump.read_text(encoding="utf-8"))
+
+            res = subprocess.run(
+                ["bash", str(PLAY_COMMAND), "--macos-perf", "--teletubby", "off"],
+                env=custom_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"stdout={res.stdout}\nstderr={res.stderr}")
+            self.assertNotIn("VICTORY_TEX_OVERRIDE=", env_dump.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
