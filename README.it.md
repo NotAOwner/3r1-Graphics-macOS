@@ -4,6 +4,15 @@
 
 [English](README.md) · [Tutorial italiano](docs/graphics-v5-tutorial.it.md) · [English tutorial](docs/graphics-v5-tutorial.md) · [Roadmap](ROADMAP.md) · [Progressi](PROGRESS.md) · [CI](https://github.com/fabriziodee/3r1-Graphics-macOS/actions)
 
+
+## Politica antipirateria, copyright e ricerca responsabile
+
+Questo progetto indipendente è dedicato esclusivamente alla ricerca lecita su interoperabilità, ingegneria grafica e prestazioni. Non promuoviamo, sosteniamo o facilitiamo la pirateria, l'accesso non autorizzato o l'elusione delle protezioni anticopia. Ogni utente deve procurarsi legalmente il software e gli eventuali dati necessari e possedere le autorizzazioni richieste per utilizzarli.
+
+**Non pubblicheremo né distribuiremo mai file di gioco, eseguibili del gioco, asset estratti, shader proprietari o codice del gioco ricompilato, salvataggi, chiavi, crack, download non autorizzati o runtime proprietari precompilati.** Repository e canali di rilascio sono riservati a sorgenti di ricerca originali, patch con licenze compatibili, test sintetici e documentazione tecnica anonimizzata. I binari generati localmente e gli output derivati dal gioco devono restare in locale. Non forniamo link o istruzioni per ottenere copie non autorizzate.
+
+La politica si applica a commit, branch, pull request, issue, allegati, release e artefatti CI. Rispettiamo licenze e attribuzioni di terzi; segnala privatamente eventuali contenuti vietati o problemi di sicurezza tramite [SECURITY.md](SECURITY.md). I controlli automatici sono misure preventive, non una certificazione di conformità legale o un audit di sicurezza completo.
+
 ## Panoramica
 
 3r1 Graphics macOS (già Leonida-macOS) è un progetto indipendente di ricerca sulla compatibilità e sulle prestazioni di una copia Xbox Series autorizzata e compatibile di GTA VI, tramite VIctory, CrossOver e D3DMetal. Non è un porting nativo né una versione ufficiale del gioco. Non distribuisce dati di gioco, eseguibili proprietari o chiavi.
