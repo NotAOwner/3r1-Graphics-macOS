@@ -20,7 +20,7 @@ export GIT_OBJECT_DIRECTORY="$scratch/objects"
 git -C "$src" read-tree "$PIN"
 
 select_runtime_profile 1 0 1 1
-for patch in $PATCHES; do
+for patch in $PATCHES docs/graphics-wave15.1.7-gpu-command-batches.patch; do
     git -C "$src" apply --cached --whitespace=error "$ROOT/$patch"
 done
 printf 'Wave 15.1 patch chain verified on %s\n' "$PIN"

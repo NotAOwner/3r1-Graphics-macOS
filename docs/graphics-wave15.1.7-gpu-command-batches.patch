@@ -1,0 +1,116 @@
+diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
+--- a/crates/victory-gpu/src/host.rs
++++ b/crates/victory-gpu/src/host.rs
+@@ -1066,6 +1066,84 @@
+ 
+ #[cfg(test)]
+ mod tests {
++    use super::{Host, WHY_SYNC};
++
++    thread_local! {
++        pub(super) static BATCH_TRACE: std::cell::RefCell<Option<Vec<usize>>> =
++            const { std::cell::RefCell::new(None) };
++    }
++
++    fn trace_copy_chain(host: &Host, cuts: &[usize], expected_batches: &[usize], salt: u8) {
++        use crate::list::Detached;
++        const LEN: usize = 4096;
++        let expected: Vec<_> = (0..LEN)
++            .map(|n| ((n ^ (n >> 5)) as u8).wrapping_add(salt))
++            .collect();
++        let buffers: Vec<_> = (0..4)
++            .map(|_| host.shared_buffer(LEN as u64).expect("mapped test buffer"))
++            .collect();
++        // SAFETY: all buffers are newly mapped and exclusively owned by this test.
++        unsafe {
++            std::ptr::copy_nonoverlapping(expected.as_ptr(), buffers[0].1, LEN);
++            for (_, mapped) in &buffers[1..] {
++                mapped.write_bytes(0, LEN);
++            }
++        }
++        let lists = buffers.windows(2).map(|pair| {
++            let from = &pair[0].0;
++            let to = &pair[1].0;
++            let list = host.new_list().expect("new command list");
++            list.push_barrier(super::transition(to, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST));
++            list.flush_barriers();
++            // SAFETY: the source is promoted from COMMON to COPY_SOURCE.
++            // Both live resources cover the entire copy range.
++            unsafe { list.list.CopyBufferRegion(to, 0, from, 0, LEN as u64) };
++            // Use explicit COMMON between copies so both joined and split
++            // submissions have the same valid state at the next read.
++            list.push_barrier(super::transition(to, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON));
++            list.close();
++            Detached::for_test(list)
++        }).collect();
++
++        let previous = *host.submitted.lock().unwrap();
++        BATCH_TRACE.with(|trace| *trace.borrow_mut() = Some(Vec::new()));
++        host.execute_parts(lists, vec![0, 1, 2], cuts);
++        let mut submitted = host.submitted.lock().unwrap();
++        assert_eq!(*submitted, previous + 1, "one fence signal per flight");
++        host.settle(&mut submitted, WHY_SYNC);
++        // SAFETY: the fence and device belong to this host, and settling
++        // has kept the buffers alive and waited for their copies.
++        unsafe {
++            host.device.GetDeviceRemovedReason().expect("live GPU");
++            let completed = host.fence.GetCompletedValue();
++            assert_ne!(completed, u64::MAX, "device removed");
++            assert!(completed >= *submitted, "unsignalled submission fence");
++            let observed = std::slice::from_raw_parts(buffers[3].1, LEN);
++            assert_eq!(observed, expected);
++        }
++        let actual = BATCH_TRACE.with(|trace| trace.borrow_mut().take().unwrap());
++        assert_eq!(actual, expected_batches);
++    }
++
++    #[test]
++    fn late_batches_preserve_gpu_copy_dependencies_and_fence() {
++        let mandatory = std::env::var_os("VICTORY_REQUIRE_TEST_GPU").is_some();
++        let Some(host) = super::host().filter(|_| super::late()) else {
++            assert!(!mandatory, "D3D12 host and VICTORY_LATE_WAIT are required");
++            return;
++        };
++        let cuts_enabled = std::env::var_os("VICTORY_JOIN_EXEC").is_some_and(|v| v == "0");
++        if !mandatory && !cuts_enabled {
++            return;
++        }
++        assert!(cuts_enabled, "set VICTORY_JOIN_EXEC=0 to exercise the cut path");
++        for salt in 1..=4 {
++            trace_copy_chain(host, &[], &[3], salt);
++            trace_copy_chain(host, &[1, 2], &[1, 1, 1], salt);
++        }
++        eprintln!("synthetic command batches: joined and split fences and 8 GPU readbacks of 4096 bytes matched");
++    }
++
+     /// A list of ours is found by its name, with the debug layer's note or not.
+     #[cfg(feature = "diagnostics")]
+     #[test]
+@@ -6231,6 +6309,12 @@
+                 } else {
+                     let parts = if join_exec { &[] } else { parts.as_slice() };
+                     ordered_batches::for_each(&lists, &firsts, parts, |group| {
++                        #[cfg(test)]
++                        tests::BATCH_TRACE.with(|trace| {
++                            if let Some(trace) = &mut *trace.borrow_mut() {
++                                trace.push(group.len());
++                            }
++                        });
+                         #[cfg(feature = "diagnostics")]
+                         let bracket = crate::timeline::metal::start();
+                         self.queue.ExecuteCommandLists(group);
+diff --git a/crates/victory-gpu/src/list.rs b/crates/victory-gpu/src/list.rs
+--- a/crates/victory-gpu/src/list.rs
++++ b/crates/victory-gpu/src/list.rs
+@@ -208,6 +208,11 @@
+ 
+ #[cfg(windows)]
+ impl Detached {
++    #[cfg(test)]
++    pub(crate) fn for_test(host: crate::host::HostList) -> Self {
++        Self { host, _uploads: Vec::new(), _state: Default::default() }
++    }
++
+     pub(crate) fn host(&self) -> &crate::host::HostList {
+         &self.host
+     }

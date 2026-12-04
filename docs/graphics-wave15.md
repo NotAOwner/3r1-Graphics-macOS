@@ -156,3 +156,20 @@ The live installation on the validation Mac remains Wave 14.1. The
 Wave 14.1 integrity check passed, and the Wave 15.1 check rejected that
 binary as expected. The same seven synthetic fixtures passed under
 D3DMetal 4.0b3 on the Wave 14.1 reference with the test-only updates applied.
+
+## 15.1.7 · Joined and split submissions on the GPU
+
+The test-only patch runs three dependent D3D12 copy command lists through
+`Host::execute_parts`. Explicit barriers put each destination in copy state
+and return it to common before the next list reads it. For four input patterns,
+the test submits the chain both as one batch of three lists and as three
+batches of one list. It records the actual batch lengths, checks advancement
+and completion of the flight fence, and compares all 4,096 output bytes
+after each submission.
+
+M1 Max and D3DMetal 4.0b3 matched all eight GPU readbacks and fence checks.
+Apply the 15.1.7 fixture after the normal Wave 15.1 patch chain when building
+the diagnostic tests. Run `host::tests::late_batches_preserve_gpu_copy_dependencies_and_fence`
+with `VICTORY_REQUIRE_TEST_GPU=1`, `VICTORY_LATE_WAIT=3`, and
+`VICTORY_JOIN_EXEC=0`. Production patch selection and installed binaries
+remain the same. [D3D12 resource states and barriers](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12#implicit-state-transitions)
