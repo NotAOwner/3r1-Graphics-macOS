@@ -1,12 +1,38 @@
-# 3r1 Graphics macOS
+<h1 align="center">3r1 Graphics macOS</h1>
 
-**Experimental Apple Silicon compatibility and performance research — Graphics V5 + Waves 7–12, VIctory-first, D3DMetal-first.**
+<p align="center"><strong>Graphics compatibility and performance engineering on Apple Silicon</strong><br>
+VIctory · CrossOver · D3DMetal</p>
 
-[Italiano](README.it.md) · [English tutorial](docs/graphics-v5-tutorial.md) · [Tutorial italiano](docs/graphics-v5-tutorial.it.md) · [Roadmap](ROADMAP.md) · [Progress](PROGRESS.md) · [CI](https://github.com/fabriziodee/3r1-Graphics-macOS/actions)
+<p align="center">
+  <a href="#requirements-and-quick-start"><img src="https://img.shields.io/badge/Platform-Apple%20Silicon-374151?style=flat-square" alt="Platform: Apple Silicon"></a>
+  <a href="docs/graphics-v5-experimental.md"><img src="https://img.shields.io/badge/Public%20profile-Waves%207%E2%80%9312-2563eb?style=flat-square" alt="Public profile: Waves 7–12"></a>
+  <a href="ROADMAP.md"><img src="https://img.shields.io/badge/Status-Experimental-b45309?style=flat-square" alt="Status: Experimental"></a>
+</p>
+<p align="center">
+<a href="https://github.com/fabriziodee/3r1-Graphics-macOS/actions/workflows/ci.yml"><img src="https://github.com/fabriziodee/3r1-Graphics-macOS/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a> <a href="https://github.com/fabriziodee/3r1-Graphics-macOS/actions/workflows/no-game-data.yml"><img src="https://github.com/fabriziodee/3r1-Graphics-macOS/actions/workflows/no-game-data.yml/badge.svg?branch=main" alt="No Game Data"></a> <a href="https://github.com/fabriziodee/3r1-Graphics-macOS/stargazers"><img src="https://img.shields.io/github/stars/fabriziodee/3r1-Graphics-macOS?style=flat-square&color=64748b" alt="GitHub stars"></a>
+</p>
+
+<p align="center"><a href="README.it.md">Italiano</a> · <a href="docs/graphics-v5-tutorial.md">English guide</a> · <a href="docs/graphics-v5-tutorial.it.md">Guida IT</a> · <a href="PROGRESS.md">Progress</a> · <a href="ROADMAP.md">Roadmap</a> · <a href="https://github.com/fabriziodee/3r1-Graphics-macOS/actions">CI</a></p>
+<p align="center">Companion project: <a href="https://github.com/fabriziodee/3r1-Native-Metal">Native Metal</a> · <a href="SECURITY.md">Security</a></p>
+
+> [!IMPORTANT]
+> **Anti-piracy policy.** This project is dedicated to lawful interoperability and graphics engineering research.
+>
+> We do not support piracy. No game files, executables, extracted assets, keys or unauthorized downloads will ever be distributed here. Users must provide their own legally obtained and authorized copy.
+>
+> See our [Security Policy](SECURITY.md).
 
 ## Overview
 
 3r1 Graphics macOS (formerly Leonida-macOS) is an independent compatibility and performance research project for an authorized compatible Xbox Series copy of GTA VI through VIctory, CrossOver and D3DMetal on Apple Silicon. It is not a native macOS port or an official release. No proprietary game data, executables or keys are distributed.
+
+## Public update — 3 December 2026
+
+[PR #43](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/43) by Yomariano is merged. It adds opt-in runtime texture and RAGE 9 MUV material overrides under the isolated performance profile, plus a procedural skin example. The contributor reports 16/16 Rust and 11/11 Python skin tests and live M5 Pro validation; no new FPS benchmark is claimed. The default Graphics V5 path is unchanged. See [experimental profiles](docs/graphics-v5-experimental.md).
+
+[Wave 13 / PR #44](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/44) is a draft correctness follow-up, not a feature of main. It proposes isolated synchronization and descriptor-lifetime fixes; hosted checks, full build and physical GPU stress validation are required before merge. No performance gain is established.
+
+The [Actions runs](https://github.com/fabriziodee/3r1-Graphics-macOS/actions) report hosted test results separately from local hardware measurements.
 
 ## V10.24.1 recovery on M1 Max
 

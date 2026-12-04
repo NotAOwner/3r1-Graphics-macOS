@@ -1,12 +1,38 @@
-# 3r1 Graphics macOS
+<h1 align="center">3r1 Graphics macOS</h1>
 
-**Ricerca sperimentale di compatibilità e prestazioni su Apple Silicon — Graphics V5 + Waves 7–12, VIctory-first, D3DMetal-first.**
+<p align="center"><strong>Compatibilità grafica e ottimizzazione delle prestazioni su Apple Silicon</strong><br>
+VIctory · CrossOver · D3DMetal</p>
 
-[English](README.md) · [Tutorial italiano](docs/graphics-v5-tutorial.it.md) · [English tutorial](docs/graphics-v5-tutorial.md) · [Roadmap](ROADMAP.md) · [Progressi](PROGRESS.md) · [CI](https://github.com/fabriziodee/3r1-Graphics-macOS/actions)
+<p align="center">
+  <a href="#requisiti-e-avvio-rapido"><img src="https://img.shields.io/badge/Platform-Apple%20Silicon-374151?style=flat-square" alt="Platform: Apple Silicon"></a>
+  <a href="docs/graphics-v5-experimental.md"><img src="https://img.shields.io/badge/Public%20profile-Waves%207%E2%80%9312-2563eb?style=flat-square" alt="Public profile: Waves 7–12"></a>
+  <a href="ROADMAP.md"><img src="https://img.shields.io/badge/Status-Experimental-b45309?style=flat-square" alt="Status: Experimental"></a>
+</p>
+<p align="center">
+<a href="https://github.com/fabriziodee/3r1-Graphics-macOS/actions/workflows/ci.yml"><img src="https://github.com/fabriziodee/3r1-Graphics-macOS/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a> <a href="https://github.com/fabriziodee/3r1-Graphics-macOS/actions/workflows/no-game-data.yml"><img src="https://github.com/fabriziodee/3r1-Graphics-macOS/actions/workflows/no-game-data.yml/badge.svg?branch=main" alt="No Game Data"></a> <a href="https://github.com/fabriziodee/3r1-Graphics-macOS/stargazers"><img src="https://img.shields.io/github/stars/fabriziodee/3r1-Graphics-macOS?style=flat-square&color=64748b" alt="GitHub stars"></a>
+</p>
+
+<p align="center"><a href="README.md">English</a> · <a href="docs/graphics-v5-tutorial.it.md">Guida IT</a> · <a href="docs/graphics-v5-tutorial.md">Guide EN</a> · <a href="PROGRESS.md">Progressi</a> · <a href="ROADMAP.md">Roadmap</a> · <a href="https://github.com/fabriziodee/3r1-Graphics-macOS/actions">CI</a></p>
+<p align="center">Progetto complementare: <a href="https://github.com/fabriziodee/3r1-Native-Metal">Native Metal</a> · <a href="SECURITY.md">Sicurezza</a></p>
+
+> [!IMPORTANT]
+> **Politica antipirateria.** Questo progetto è dedicato alla ricerca lecita sull'interoperabilità e sull'ingegneria grafica.
+>
+> Non sosteniamo la pirateria. Non verranno mai distribuiti file di gioco, eseguibili, asset estratti, chiavi o download non autorizzati. Ogni utente deve utilizzare una propria copia ottenuta legalmente e autorizzata.
+>
+> Consulta la [politica di sicurezza](SECURITY.md).
 
 ## Panoramica
 
 3r1 Graphics macOS (già Leonida-macOS) è un progetto indipendente di ricerca sulla compatibilità e sulle prestazioni di una copia Xbox Series autorizzata e compatibile di GTA VI, tramite VIctory, CrossOver e D3DMetal. Non è un porting nativo né una versione ufficiale del gioco. Non distribuisce dati di gioco, eseguibili proprietari o chiavi.
+
+## Aggiornamento pubblico — 3 dicembre 2026
+
+La [PR #43](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/43) di Yomariano è integrata: override facoltativi delle texture e dei materiali RAGE 9 MUV nel profilo prestazioni isolato, con esempio di skin procedurale. Il contributore riporta 16/16 test Rust, 11/11 test Python della skin e validazione live su M5 Pro; nessun nuovo benchmark FPS. Il profilo Graphics V5 standard resta invariato. Consulta la [guida ai profili sperimentali](docs/graphics-v5-experimental.md).
+
+La [Wave 13 / PR #44](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/44) è una proposta in bozza, non una funzionalità di main. Introduce correzioni isolate della sincronizzazione e della durata dei descriptor; prima del merge servono CI, build completa e prove di stress su GPU fisica. Nessun incremento FPS dimostrato.
+
+Le [Actions](https://github.com/fabriziodee/3r1-Graphics-macOS/actions) riportano i test automatici separatamente dalle misure hardware locali.
 
 ## Ripristino V10.24.1 su M1 Max
 
