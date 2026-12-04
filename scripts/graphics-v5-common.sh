@@ -99,6 +99,7 @@ PATCHES="docs/graphics-v5-v4-base.patch docs/graphics-v5-xor-water-recovery.patc
 WAVE15_PATCHES="docs/graphics-wave15.1.1-descriptor-jobs.patch docs/graphics-wave15.1.2-pipeline-misses.patch"
 WAVE15_PATCHES="$WAVE15_PATCHES docs/graphics-wave15.1.3-ordered-batching.patch docs/graphics-wave15.1.4-descriptor-generation.patch"
 WAVE15_PATCHES="$WAVE15_PATCHES docs/graphics-wave15.1.5-hardware-fixtures.patch docs/graphics-wave15.1.6-staged-descriptor-readback.patch"
+WAVE15_PATCHES="$WAVE15_PATCHES docs/graphics-wave15.1.8-sparse-heap-ranges.patch"
 
 build_patch_records() {
     local root=$1 patch

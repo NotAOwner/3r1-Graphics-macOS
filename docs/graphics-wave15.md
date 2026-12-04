@@ -173,3 +173,39 @@ the diagnostic tests. Run `host::tests::late_batches_preserve_gpu_copy_dependenc
 with `VICTORY_REQUIRE_TEST_GPU=1`, `VICTORY_LATE_WAIT=3`, and
 `VICTORY_JOIN_EXEC=0`. Production patch selection and installed binaries
 remain the same. [D3D12 resource states and barriers](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12#implicit-state-transitions)
+
+## 15.1.8 · Sparse buffer-view heap traversal
+
+In the previously measured gameplay windows, the median CPU time reported
+for the indexed buffer-heap pass was 10.05 ms/frame on Wave 14.1 and
+5.95 ms/frame on Wave 15.1.7. Median host draw counts differed (5,960 and
+4,971), so the change in pass time cannot be attributed to Wave 15 alone.
+The candidate window still reported 139 median dropped operations per frame
+and zero median pipelines compiling.
+
+The new traversal keeps a bitmap of occupied descriptor slots for heaps
+whose slot extent reaches 1,048,576. When fewer than a quarter of slots are
+occupied, it visits set bits in slot order. Other heaps keep contiguous
+traversal. The existing refresh policy and per-copy bounding spans keep the
+same slot order and inputs. Synthetic parity covers writes, removal, heap
+growth, periodic invalidation, and clearing. The existing aggregate heap
+log now also reports the slot extent and whether the bitmap was used.
+
+The M1 Max CPU microbenchmark uses 74,411 current ranges and 4,167 distinct
+copy IDs, matching counts seen in one logged heap pass. Each sample
+invalidates one stripe, restores its ranges, and computes per-copy bounds.
+Slot distributions are synthetic. Results use 151 paired measurements.
+
+| Synthetic slot layout | Median, reference → 15.1.8 | P95, reference → 15.1.8 | Passes/s, reference → 15.1.8 |
+| --- | ---: | ---: | ---: |
+| Contiguous, 74k slots | 0.133 → 0.139 ms | 0.158 → 0.161 ms | 7,332 → 7,102 |
+| Scattered, 595k slots | 0.605 → 0.549 ms | 0.707 → 0.621 ms | 1,614 → 1,818 |
+| Sparse, 2.08m slots | 1.914 → 0.928 ms | 2.062 → 1.085 ms | 519 → 1,201 |
+
+The Windows x64 release builds offline. On the existing D3DMetal 4.0b3
+bottle, the two heap-range fixtures and three GPU regressions passed,
+including staged descriptor readback, joined/split command batches with
+fences, and a 64-byte texture readback.
+
+The production profile applies this patch when built with `--wave15`.
+The actual slot extent and FPS impact in gameplay remain to be measured.

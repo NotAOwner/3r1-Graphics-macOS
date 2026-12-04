@@ -191,7 +191,7 @@ class TestPlayCommandArgs(unittest.TestCase):
             revision, patches = patch_chain
             hashes = [f"patch: {hashlib.sha256((REPO_ROOT / path).read_bytes()).hexdigest()} {path}"
                       for path in patches.split()]
-            self.assertEqual(sum("graphics-wave15." in item for item in hashes), 6)
+            self.assertEqual(sum("graphics-wave15." in item for item in hashes), 7)
             manifest = binary / "build-manifest.txt"
             record = "\n".join([f"revision: {revision}", *hashes, f"victory.exe: {digest}", ""])
             manifest.write_text(record, encoding="utf-8", newline="\n")

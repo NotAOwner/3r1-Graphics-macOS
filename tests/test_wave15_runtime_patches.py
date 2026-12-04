@@ -31,6 +31,11 @@ def run_ordered_batching(*arguments: str) -> None:
                "crates/victory-gpu/src/host/ordered_batches.rs", *arguments)
 
 
+def run_heap_ranges(*arguments: str) -> None:
+    run_module("graphics-wave15.1.8-sparse-heap-ranges.patch",
+               "crates/victory-gpu/src/draw/heap_ranges.rs", *arguments)
+
+
 @unittest.skipUnless(RUSTC, "Rust compiler unavailable")
 class Wave15RuntimePatches(unittest.TestCase):
     def test_pipeline_classification(self):
@@ -39,9 +44,13 @@ class Wave15RuntimePatches(unittest.TestCase):
     def test_execute_batches(self):
         run_ordered_batching()
 
+    def test_heap_range_order_and_updates(self):
+        run_heap_ranges()
+
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--benchmark"]:
         run_ordered_batching("--ignored", "--nocapture")
+        run_heap_ranges("--ignored", "--nocapture")
     else:
         unittest.main()

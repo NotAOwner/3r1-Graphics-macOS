@@ -1,0 +1,388 @@
+diff --git a/crates/victory-gpu/src/draw.rs b/crates/victory-gpu/src/draw.rs
+--- a/crates/victory-gpu/src/draw.rs
++++ b/crates/victory-gpu/src/draw.rs
+@@ -842,33 +842,8 @@
+     *ON.get_or_init(|| std::env::var_os("VICTORY_HEAP_SPREAD").is_none_or(|v| v != "0"))
+ }
+ 
+-/// The host copy and range the buffer view of each of a heap's slots reads
+-/// ([`State::heap_buffers`]), by slot.
+-#[derive(Default)]
+-struct HeapRanges<T>(Vec<Option<(T, u64, u64)>>);
+-
+-impl<T> HeapRanges<T> {
+-    fn set(&mut self, slot: u32, range: Option<(T, u64, u64)>) {
+-        let slot = slot as usize;
+-        if range.is_none() && slot >= self.0.len() {
+-            return;
+-        }
+-        if slot >= self.0.len() {
+-            self.0.resize_with(slot + 1, || None);
+-        }
+-        self.0[slot] = range;
+-    }
+-
+-    /// Forgets the slots of one of `parts` parts
+-    /// (`HostHeap::buffer_slots_of`).
+-    fn forget_part(&mut self, part: u32, parts: u32) {
+-        self.0.iter_mut().skip(part as usize).step_by(parts as usize).for_each(|r| *r = None);
+-    }
+-
+-    fn ranges(&self) -> impl Iterator<Item = &(T, u64, u64)> {
+-        self.0.iter().flatten()
+-    }
+-}
++mod heap_ranges;
++use heap_ranges::HeapRanges;
+ 
+ #[cfg(test)]
+ mod heap_range_tests {
+@@ -879,7 +854,7 @@
+     #[test]
+     fn every_slot_is_looked_at_again_in_a_round() {
+         const SLOTS: u32 = 1000;
+-        let mut ranges = HeapRanges(Vec::new());
++        let mut ranges = HeapRanges::new();
+         ranges.set(7, None);
+         assert_eq!(ranges.ranges().count(), 0);
+         for slot in (0..SLOTS).step_by(3) {
+@@ -890,7 +865,7 @@
+             let part = (pass % HEAP_ROUND) as u32;
+             ranges.forget_part(part, parts);
+             for slot in (0..SLOTS).step_by(3).filter(|slot| slot % parts == part) {
+-                assert!(ranges.0[slot as usize].is_none(), "slot {slot} not forgotten");
++                assert!(ranges.get(slot).is_none(), "slot {slot} not forgotten");
+                 ranges.set(slot, Some(((), pass, pass)));
+             }
+             assert_eq!(ranges.ranges().count(), SLOTS.div_ceil(3) as usize);
+@@ -909,19 +884,21 @@
+         use std::collections::HashMap;
+         use std::sync::Arc;
+         let copies: Vec<Arc<u64>> = (0..4400).map(Arc::new).collect();
+-        let (mut table, mut slots) = (HashMap::new(), HeapRanges(Vec::new()));
++        let (mut table, mut slots) = (HashMap::new(), HeapRanges::new());
+         for slot in 0..72_000u32 {
+             let copy = &copies[slot as usize * 7919 % 4400];
+             table.insert(slot, (copy.clone(), u64::from(slot), u64::from(slot) + 64));
+             slots.set(slot, Some((copy.clone(), u64::from(slot), u64::from(slot) + 64)));
+         }
+-        fn join<S: std::hash::BuildHasher + Default>(ranges: &mut dyn Iterator<Item = &(Arc<u64>, u64, u64)>) -> usize {
++        fn join<S: std::hash::BuildHasher + Default>(
++            ranges: impl FnOnce(&mut dyn FnMut(&(Arc<u64>, u64, u64))),
++        ) -> usize {
+             let mut spans: HashMap<usize, (Arc<u64>, u64, u64), S> = HashMap::default();
+-            for (copy, from, to) in ranges {
++            ranges(&mut |(copy, from, to)| {
+                 let span = spans.entry(Arc::as_ptr(copy) as usize).or_insert_with(|| (copy.clone(), *from, *to));
+                 span.1 = span.1.min(*from);
+                 span.2 = span.2.max(*to);
+-            }
++            });
+             spans.len()
+         }
+         let best = |f: &mut dyn FnMut() -> usize| {
+@@ -935,8 +912,8 @@
+         };
+         println!(
+             "{:.2} ms from the table, {:.2} ms by slot",
+-            best(&mut || join::<std::hash::RandomState>(&mut table.values())),
+-            best(&mut || join::<std::hash::BuildHasherDefault<crate::host::AddressHash>>(&mut slots.ranges())),
++            best(&mut || join::<std::hash::RandomState>(|visit| table.values().for_each(visit))),
++            best(&mut || join::<std::hash::BuildHasherDefault<crate::host::AddressHash>>(|visit| slots.visit(visit))),
+         );
+     }
+ }
+@@ -1107,11 +1084,11 @@
+     let (passes, ranges) = kept
+         .get_or_insert_with(Default::default)
+         .entry(std::ptr::from_ref(host) as usize)
+-        .or_insert_with(|| (0, HeapRanges(Vec::new())));
++        .or_insert_with(|| (0, HeapRanges::new()));
+     let changed = host.buffer_changes();
+     let all = *passes == 0 || (*passes % HEAP_ROUND == 0 && !heap_spread());
+     let slots = if all {
+-        ranges.0.clear();
++        ranges.clear();
+         host.buffer_slots()
+     } else if heap_spread() {
+         // The written ones, and this pass's part of the others.
+@@ -1196,13 +1173,14 @@
+     // Per host copy, the span its picked views cover.
+     let mut spans: crate::host::ByCopy<(std::sync::Arc<crate::shadow::Shadow>, u64, u64)> = Default::default();
+     let mut views = 0u32;
+-    for (shadow, from, to) in ranges.ranges() {
++    ranges.visit(|(shadow, from, to)| {
+         views += 1;
+         let key = std::sync::Arc::as_ptr(shadow) as usize;
+         let span = spans.entry(key).or_insert_with(|| (shadow.clone(), *from, *to));
+         span.1 = span.1.min(*from);
+         span.2 = span.2.max(*to);
+-    }
++    });
++    let (slot_extent, bitmap_scan) = (ranges.extent(), ranges.uses_bitmap());
+     drop(kept);
+     let bytes: u64 = spans.values().map(|s| s.2 - s.1).sum();
+     // Memory that is not write-watched is copied whole by every refresh.
+@@ -1253,6 +1231,8 @@
+         tracing::info!(
+             slots = slots.len(),
+             views,
++            slot_extent,
++            bitmap_scan,
+             copies = spans.len(),
+             mb = bytes >> 20,
+             ms = started.elapsed().as_millis(),
+diff --git a/crates/victory-gpu/src/draw/heap_ranges.rs b/crates/victory-gpu/src/draw/heap_ranges.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/victory-gpu/src/draw/heap_ranges.rs
+@@ -0,0 +1,249 @@
++/// Buffer view ranges indexed by descriptor slot. A bitmap lets sparse
++/// iterations skip empty slots, while dense heaps still traverse contiguously.
++// Small heaps benefit from scanning contiguous storage. Start tracking
++// occupancy only for heaps large enough for a sparse walk to pay for it.
++const INDEX_FROM: usize = 1 << 20;
++
++pub(super) struct HeapRanges<T> {
++    slots: Vec<Option<(T, u64, u64)>>,
++    occupied: Vec<u64>,
++    live: usize,
++}
++
++impl<T> HeapRanges<T> {
++    pub(super) fn new() -> Self {
++        Self { slots: Vec::new(), occupied: Vec::new(), live: 0 }
++    }
++
++    pub(super) fn clear(&mut self) {
++        self.slots.clear();
++        self.occupied.clear();
++        self.live = 0;
++    }
++
++    pub(super) fn set(&mut self, slot: u32, range: Option<(T, u64, u64)>) {
++        let slot = slot as usize;
++        if slot >= self.slots.len() {
++            if range.is_none() {
++                return;
++            }
++            let previous_len = self.slots.len();
++            self.slots.resize_with(slot + 1, || None);
++            if self.slots.len() >= INDEX_FROM {
++                self.occupied.resize(self.slots.len().div_ceil(64), 0);
++                if previous_len < INDEX_FROM {
++                    for (index, current) in self.slots[..previous_len].iter().enumerate() {
++                        if current.is_some() {
++                            self.occupied[index / 64] |= 1 << (index % 64);
++                            self.live += 1;
++                        }
++                    }
++                }
++            }
++        }
++        if self.occupied.is_empty() {
++            self.slots[slot] = range;
++            return;
++        }
++        let bit = 1 << (slot % 64);
++        match (self.slots[slot].is_some(), range.is_some()) {
++            (false, true) => {
++                self.occupied[slot / 64] |= bit;
++                self.live += 1;
++            }
++            (true, false) => {
++                self.occupied[slot / 64] &= !bit;
++                self.live -= 1;
++            }
++            _ => {}
++        }
++        self.slots[slot] = range;
++    }
++
++    /// Forget the same periodic subset as the reference heap pass.
++    pub(super) fn forget_part(&mut self, part: u32, parts: u32) {
++        let (part, parts) = (part as usize, parts as usize);
++        if self.occupied.is_empty() {
++            self.slots.iter_mut().skip(part).step_by(parts).for_each(|slot| *slot = None);
++        } else if part < parts && 64 % parts == 0 {
++            let stripe = (part..64).step_by(parts).fold(0u64, |mask, bit| mask | (1 << bit));
++            let mut removed = 0;
++            for (word, bits) in self.occupied.iter_mut().enumerate() {
++                let mut selected = *bits & stripe;
++                *bits &= !stripe;
++                removed += selected.count_ones() as usize;
++                while selected != 0 {
++                    self.slots[word * 64 + selected.trailing_zeros() as usize] = None;
++                    selected &= selected - 1;
++                }
++            }
++            self.live -= removed;
++        } else {
++            for slot in (part..self.slots.len()).step_by(parts) {
++                if self.slots[slot].take().is_some() {
++                    self.occupied[slot / 64] &= !(1 << (slot % 64));
++                    self.live -= 1;
++                }
++            }
++        }
++    }
++
++    pub(super) fn extent(&self) -> usize {
++        self.slots.len()
++    }
++
++    pub(super) fn uses_bitmap(&self) -> bool {
++        !self.occupied.is_empty() && self.live < self.slots.len() / 4
++    }
++
++    pub(super) fn visit<'a>(&'a self, mut visit: impl FnMut(&'a (T, u64, u64))) {
++        if !self.uses_bitmap() {
++            self.slots.iter().flatten().for_each(visit);
++            return;
++        }
++        for (word, mut bits) in self.occupied.iter().copied().enumerate() {
++            while bits != 0 {
++                let slot = word * 64 + bits.trailing_zeros() as usize;
++                if let Some(range) = &self.slots[slot] {
++                    visit(range);
++                }
++                bits &= bits - 1;
++            }
++        }
++    }
++
++    #[cfg(test)]
++    pub(super) fn ranges(&self) -> impl Iterator<Item = &(T, u64, u64)> {
++        let mut ranges = Vec::new();
++        self.visit(|range| ranges.push(range));
++        ranges.into_iter()
++    }
++
++    #[cfg(test)]
++    pub(super) fn get(&self, slot: u32) -> Option<&(T, u64, u64)> {
++        self.slots.get(slot as usize).and_then(Option::as_ref)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::{hint::black_box, time::Instant};
++
++    type Entry = (usize, u64, u64);
++
++    fn reference_set(slots: &mut Vec<Option<Entry>>, index: u32, value: Option<Entry>) {
++        let index = index as usize;
++        if index >= slots.len() {
++            if value.is_none() {
++                return;
++            }
++            slots.resize_with(index + 1, || None);
++        }
++        slots[index] = value;
++    }
++
++    #[test]
++    fn matches_slot_order_across_growth_replacement_and_forgetting() {
++        let mut actual = HeapRanges::new();
++        let mut reference = Vec::new();
++        let mut seed = 41u64;
++        for pass in 0..96 {
++            let parts = if pass % 3 == 0 { 13 } else { 16 };
++            let stripe = pass % parts;
++            actual.forget_part(stripe, parts);
++            reference.iter_mut().skip(stripe as usize).step_by(parts as usize).for_each(|slot| *slot = None);
++            for _ in 0..256 {
++                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
++                let slot = match pass {
++                    0..32 => (seed >> 32) as u32 % 256,
++                    32..64 => (seed >> 32) as u32 % 65_538,
++                    _ => (seed >> 32) as u32 % (INDEX_FROM as u32 + 65_538),
++                };
++                let value = (seed & 3 != 0).then_some((slot as usize % 32, seed >> 10, (seed >> 10) + 32));
++                actual.set(slot, value);
++                reference_set(&mut reference, slot, value);
++                assert_eq!(actual.get(slot), value.as_ref());
++            }
++            assert_eq!(actual.extent(), reference.len());
++            assert!(actual.ranges().eq(reference.iter().flatten()), "pass {pass}");
++            if pass == 31 || pass == 63 {
++                actual.clear();
++                reference.clear();
++                assert!(actual.ranges().next().is_none());
++            }
++        }
++    }
++
++    fn aggregate<'a>(ranges: impl FnOnce(&mut dyn FnMut(&'a Entry))) -> Vec<(u64, u64)> {
++        let mut spans = vec![(u64::MAX, 0); 4167];
++        ranges(&mut |&(copy, from, to)| {
++            let span = &mut spans[copy];
++            span.0 = span.0.min(from);
++            span.1 = span.1.max(to);
++        });
++        spans
++    }
++
++    #[test]
++    #[ignore = "explicit CPU microbenchmark"]
++    fn benchmark_heap_ranges() {
++        const LIVE: u32 = 74_411;
++        const SAMPLES: usize = 151;
++        for (scenario, stride) in [("dense", 1), ("scattered", 8), ("sparse", 28)] {
++            let mut reference = Vec::new();
++            let mut actual = HeapRanges::new();
++            let slot_for = |index: u32| index * stride + ((index.wrapping_mul(7919) ^ (index >> 3)) % stride);
++            for index in 0..LIVE {
++                let slot = slot_for(index);
++                let from = u64::from(index) * 32;
++                let entry = Some(((index as usize * 7919) % 4167, from, from + 64));
++                reference_set(&mut reference, slot, entry);
++                actual.set(slot, entry);
++            }
++            assert_eq!(actual.uses_bitmap(), scenario == "sparse");
++            let expected = aggregate(|visit| reference.iter().flatten().for_each(visit));
++            assert_eq!(aggregate(|visit| actual.visit(visit)), expected);
++            let mut reference_pass = |stripe: u32| {
++                reference.iter_mut().skip(stripe as usize).step_by(16).for_each(|slot| *slot = None);
++                for index in 0..LIVE {
++                    let slot = slot_for(index);
++                    if slot % 16 == stripe {
++                        let from = u64::from(index) * 32;
++                        reference_set(&mut reference, slot, Some(((index as usize * 7919) % 4167, from, from + 64)));
++                    }
++                }
++                black_box(aggregate(|visit| black_box(&reference).iter().flatten().for_each(visit)));
++            };
++            let mut candidate_pass = |stripe: u32| {
++                actual.forget_part(stripe, 16);
++                for index in 0..LIVE {
++                    let slot = slot_for(index);
++                    if slot % 16 == stripe {
++                        let from = u64::from(index) * 32;
++                        actual.set(slot, Some(((index as usize * 7919) % 4167, from, from + 64)));
++                    }
++                }
++                black_box(aggregate(|visit| black_box(&actual).visit(visit)));
++            };
++            let operations: [&mut dyn FnMut(u32); 2] = [&mut reference_pass, &mut candidate_pass];
++            let mut samples = [Vec::with_capacity(SAMPLES), Vec::with_capacity(SAMPLES)];
++            for round in 0..=SAMPLES {
++                for index in [round % 2, 1 - (round % 2)] {
++                    let start = Instant::now();
++                    operations[index]((round % 16) as u32);
++                    if round > 0 {
++                        samples[index].push(start.elapsed().as_nanos());
++                    }
++                }
++            }
++            for (variant, mut values) in ["reference", "candidate"].into_iter().zip(samples) {
++                values.sort_unstable();
++                let median = values[SAMPLES / 2];
++                let p95 = values[(SAMPLES * 95).div_ceil(100) - 1];
++                let throughput = SAMPLES as f64 * 1e9 / values.iter().sum::<u128>() as f64;
++                println!("{scenario} {variant}: median_ns={median} p95_ns={p95} scans/s={throughput:.0}");
++            }
++        }
++    }
++}
