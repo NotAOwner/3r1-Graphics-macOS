@@ -30,9 +30,13 @@ VIctory · CrossOver · D3DMetal</p>
 
 [PR #43](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/43) by Yomariano is merged. It adds opt-in runtime texture and RAGE 9 MUV material overrides under the isolated performance profile, plus a procedural skin example. The contributor reports 16/16 Rust and 11/11 Python skin tests and live M5 Pro validation; no new FPS benchmark is claimed. The default Graphics V5 path is unchanged. See [experimental profiles](docs/graphics-v5-experimental.md).
 
-[Wave 13 / PR #44](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/44) is a draft correctness follow-up, not a feature of main. It proposes isolated synchronization and descriptor-lifetime fixes; hosted checks, full build and physical GPU stress validation are required before merge. No performance gain is established.
+[PR #44](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/44) is merged, including the experimental Wave 13 and Wave 14.1 source profiles. Physical GPU validation remains incomplete.
 
 The [Actions runs](https://github.com/fabriziodee/3r1-Graphics-macOS/actions) report hosted test results separately from local hardware measurements.
+
+## Local Wave 14.1 HD validation — 4 December 2026
+
+On a physical M1 Max (32 GB), the consolidated Wave 14.1 profile launched and rendered an interactive outdoor scene at 1920×1080 output, 67% render scale, TAA2U and RCAS 0.20. Operator screenshots show 7–8 host FPS, 121.8–153.0 ms/frame, 4,792–7,931 draws/frame and 13.0–13.4 GB reported memory, with session uptime reaching 5:55. Blocky shadows and multicolour artifacts remain. This is not a sustained 30 FPS result or a controlled performance comparison. See [Wave 14.1 evidence and limitations](docs/graphics-wave14.md).
 
 ## V10.24.1 recovery on M1 Max
 
