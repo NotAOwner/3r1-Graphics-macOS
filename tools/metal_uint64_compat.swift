@@ -471,3 +471,301 @@ queueTest("MULTI_ADDRESS_CONTENTION",
           perAddress: 1024)
 
 print("===== WAVE 13.3 VALIDATION PASS =====")
+
+// WAVE_13_4_RENDER_BRIDGE
+
+let renderSource = """
+#include <metal_stdlib>
+using namespace metal;
+
+vertex float4 bridgeVertex(
+    uint id [[vertex_id]]
+) {
+    const float2 positions[3] = {
+        float2(-1,-1),
+        float2(3,-1),
+        float2(-1,3)
+    };
+
+    return float4(positions[id], 0, 1);
+}
+
+fragment float4 bridgeProduce(
+    float4 pos [[position]],
+    device atomic_uint *counters [[buffer(0)]],
+    device ulong *operations [[buffer(1)]],
+    device uint *tickets [[buffer(2)]]
+) {
+    uint x = uint(pos.x);
+    uint y = uint(pos.y);
+    uint id = y * 64 + x;
+
+    uint ticket = atomic_fetch_add_explicit(
+        counters + x, 1u, memory_order_relaxed
+    );
+
+    if (ticket < 64) {
+        uint slot = x * 64 + ticket;
+
+        operations[slot * 3] = 0;
+        operations[slot * 3 + 1] = 1;
+        operations[slot * 3 + 2] = 0;
+
+        tickets[id] = slot;
+    }
+
+    return float4(0,0,0,1);
+}
+
+fragment float4 bridgeVerify(
+    float4 pos [[position]],
+    device const uint *tickets [[buffer(0)]],
+    device const ulong *previous [[buffer(1)]],
+    device const ulong *results [[buffer(2)]]
+) {
+    uint x = uint(pos.x);
+    uint y = uint(pos.y);
+    uint id = y * 64 + x;
+
+    uint slot = tickets[id];
+
+    if (slot >= 4096 || slot / 64 != x)
+        return float4(1,0,0,1);
+
+    ulong base = 0xFFFFFFFFul;
+
+    bool valid =
+        previous[slot] == base + ulong(slot % 64)
+        && results[x] == base + 64ul;
+
+    return valid
+        ? float4(0,1,0,1)
+        : float4(1,0,0,1);
+}
+"""
+
+let bridgeLibrary = try gpu.makeLibrary(
+    source: renderSource, options: nil
+)
+
+func bridgePSO(
+    _ fragmentName: String
+) throws -> MTLRenderPipelineState {
+
+    let d = MTLRenderPipelineDescriptor()
+
+    d.vertexFunction = bridgeLibrary.makeFunction(
+        name: "bridgeVertex"
+    )
+
+    d.fragmentFunction = bridgeLibrary.makeFunction(
+        name: fragmentName
+    )
+
+    d.colorAttachments[0].pixelFormat = .rgba8Unorm
+
+    return try gpu.makeRenderPipelineState(
+        descriptor: d
+    )
+}
+
+let renderProducer = try bridgePSO("bridgeProduce")
+let renderVerifier = try bridgePSO("bridgeVerify")
+
+let bridgeCounters = buffer(
+    [UInt32](repeating: 0, count: 64)
+)
+
+let bridgeInitial = buffer(
+    [UInt64](repeating: 0xFFFFFFFF, count: 64)
+)
+
+let bridgeOffsets = buffer(
+    (0...64).map { UInt32($0 * 64) }
+)
+
+let bridgeOperations = gpu.makeBuffer(
+    length: 4096 * 24,
+    options: .storageModeShared
+)!
+
+let bridgeTickets = gpu.makeBuffer(
+    length: 4096 * 4,
+    options: .storageModeShared
+)!
+
+memset(bridgeTickets.contents(), 0xFF, 4096 * 4)
+
+let bridgeOld = gpu.makeBuffer(
+    length: 4096 * 8,
+    options: .storageModeShared
+)!
+
+let bridgeResults = gpu.makeBuffer(
+    length: 64 * 8,
+    options: .storageModeShared
+)!
+
+let td = MTLTextureDescriptor.texture2DDescriptor(
+    pixelFormat: .rgba8Unorm,
+    width: 64,
+    height: 64,
+    mipmapped: false
+)
+
+td.usage = [.renderTarget]
+td.storageMode = .private
+
+let bridgeTarget = gpu.makeTexture(descriptor: td)!
+
+let bridgeReadback = gpu.makeBuffer(
+    length: 64 * 64 * 4,
+    options: .storageModeShared
+)!
+
+let bridgeCommand = queue.makeCommandBuffer()!
+
+func bridgePass() -> MTLRenderPassDescriptor {
+    let p = MTLRenderPassDescriptor()
+    p.colorAttachments[0].texture = bridgeTarget
+    p.colorAttachments[0].loadAction = .clear
+    p.colorAttachments[0].storeAction = .store
+    p.colorAttachments[0].clearColor =
+        MTLClearColorMake(1,0,0,1)
+    return p
+}
+
+// Pass 1: Fragment Shader produces requests.
+
+let draw1 = bridgeCommand.makeRenderCommandEncoder(
+    descriptor: bridgePass()
+)!
+
+draw1.setRenderPipelineState(renderProducer)
+draw1.setFragmentBuffer(bridgeCounters, offset: 0, index: 0)
+draw1.setFragmentBuffer(bridgeOperations, offset: 0, index: 1)
+draw1.setFragmentBuffer(bridgeTickets, offset: 0, index: 2)
+
+draw1.drawPrimitives(
+    type: .triangle,
+    vertexStart: 0,
+    vertexCount: 3
+)
+
+draw1.endEncoding()
+
+// Pass 2: UINT64 engine resolves requests.
+
+var bridgeCount: UInt32 = 64
+
+let resolve = bridgeCommand.makeComputeCommandEncoder()!
+
+resolve.setComputePipelineState(pipeline)
+resolve.setBuffer(bridgeInitial, offset: 0, index: 0)
+resolve.setBuffer(bridgeOffsets, offset: 0, index: 1)
+resolve.setBuffer(bridgeOperations, offset: 0, index: 2)
+resolve.setBuffer(bridgeOld, offset: 0, index: 3)
+resolve.setBuffer(bridgeResults, offset: 0, index: 4)
+resolve.setBytes(&bridgeCount, length: 4, index: 5)
+
+resolve.dispatchThreads(
+    MTLSize(width: 64, height: 1, depth: 1),
+    threadsPerThreadgroup:
+        MTLSize(width: 32, height: 1, depth: 1)
+)
+
+resolve.endEncoding()
+
+// Pass 3: Fragment Shader consumes results.
+
+let draw2 = bridgeCommand.makeRenderCommandEncoder(
+    descriptor: bridgePass()
+)!
+
+draw2.setRenderPipelineState(renderVerifier)
+draw2.setFragmentBuffer(bridgeTickets, offset: 0, index: 0)
+draw2.setFragmentBuffer(bridgeOld, offset: 0, index: 1)
+draw2.setFragmentBuffer(bridgeResults, offset: 0, index: 2)
+
+draw2.drawPrimitives(
+    type: .triangle,
+    vertexStart: 0,
+    vertexCount: 3
+)
+
+draw2.endEncoding()
+
+// Read back the rendered image.
+
+let copy = bridgeCommand.makeBlitCommandEncoder()!
+
+copy.copy(
+    from: bridgeTarget,
+    sourceSlice: 0,
+    sourceLevel: 0,
+    sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+    sourceSize: MTLSize(width: 64, height: 64, depth: 1),
+    to: bridgeReadback,
+    destinationOffset: 0,
+    destinationBytesPerRow: 256,
+    destinationBytesPerImage: 16384
+)
+
+copy.endEncoding()
+
+bridgeCommand.commit()
+bridgeCommand.waitUntilCompleted()
+
+precondition(
+    bridgeCommand.status == .completed,
+    "Graphics bridge command failed"
+)
+
+let pixels = bridgeReadback.contents()
+    .bindMemory(to: UInt8.self, capacity: 16384)
+
+var green = 0
+
+for i in 0..<4096 {
+    if pixels[i * 4] == 0
+        && pixels[i * 4 + 1] == 255
+        && pixels[i * 4 + 2] == 0
+        && pixels[i * 4 + 3] == 255 {
+        green += 1
+    }
+}
+
+let counts = bridgeCounters.contents()
+    .bindMemory(to: UInt32.self, capacity: 64)
+
+for i in 0..<64 {
+    precondition(counts[i] == 64)
+}
+
+let slots = bridgeTickets.contents()
+    .bindMemory(to: UInt32.self, capacity: 4096)
+
+var uniqueSlots = Set<UInt32>()
+
+for i in 0..<4096 {
+    precondition(slots[i] < 4096)
+    precondition(uniqueSlots.insert(slots[i]).inserted)
+}
+
+print("===== WAVE 13.4 GRAPHICS BRIDGE =====")
+print("Fragment operations:", 4096)
+print("Unique tickets:", uniqueSlots.count)
+print("Correct pixels:", green, "/ 4096")
+print("Incorrect pixels:", 4096 - green)
+print("Command buffers:", 1)
+print("Intermediate CPU waits:", 0)
+
+print("Total GPU ms:",
+    (bridgeCommand.gpuEndTime
+     - bridgeCommand.gpuStartTime) * 1000
+)
+
+precondition(green == 4096)
+
+print("===== GRAPHICS BRIDGE VALIDATION PASS =====")
+
