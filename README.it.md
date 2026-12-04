@@ -5,7 +5,7 @@ Apple Silicon · CrossOver · D3DMetal</p>
 
 <p align="center">
   <a href="#requisiti-e-avvio-rapido"><img src="https://img.shields.io/badge/Platform-Apple%20Silicon-374151?style=flat-square" alt="Platform: Apple Silicon"></a>
-  <a href="docs/graphics-wave14.md"><img src="https://img.shields.io/badge/Experimental-Wave%2014.1-2563eb?style=flat-square" alt="Experimental profile: Wave 14.1"></a>
+  <a href="https://github.com/fabriziodee/3r1-MetalBridge/pull/48"><img src="https://img.shields.io/badge/Preview-Wave%2015.1-2563eb?style=flat-square" alt="Wave 15.1 preview"></a>
   <a href="ROADMAP.md"><img src="https://img.shields.io/badge/Status-Experimental-b45309?style=flat-square" alt="Status: Experimental"></a>
 </p>
 <p align="center">
@@ -25,6 +25,113 @@ Apple Silicon · CrossOver · D3DMetal</p>
 ## Panoramica
 
 3r1 MetalBridge è un progetto indipendente di ricerca sulla compatibilità e sulle prestazioni di una copia Xbox Series autorizzata e compatibile di GTA VI su Apple Silicon, tramite un runtime upstream a revisione fissata, CrossOver e D3DMetal (vedi architettura e crediti). Non è un porting nativo né una versione ufficiale del gioco. Non distribuisce dati di gioco, eseguibili proprietari o chiavi.
+
+## Stato attuale · Wave 15.1
+
+Graphics V5 è il profilo di riferimento. Wave 13 e Wave 14.1 sono profili opzionali su `main`. Wave 15.1 è in revisione nel [PR #48](https://github.com/fabriziodee/3r1-MetalBridge/pull/48).
+
+| Profilo | Stato |
+| --- | --- |
+| [Wave 13](docs/graphics-v5-wave13-correctness.md) | Sincronizzazione GPU, durata dei descriptor e completamento degli upload |
+| [Wave 14.1](docs/graphics-wave14.md) | Scheduling e budget delle texture, prewarm delle pipeline |
+| [Wave 15.1.9](https://github.com/fabriziodee/3r1-MetalBridge/pull/48) | Tracciamento delle modifiche ai descriptor, generazioni delle risorse, classificazione degli errori di pipeline, batching ordinato e traduzioni shader in memoria quando la cache rifiuta la scrittura |
+| [Wave 15.1.10](https://github.com/fabriziodee/3r1-MetalBridge/pull/48) | Preflight e protezioni di scrittura BVH sperimentali. Il costruttore rimane disattivato nella configurazione misurata |
+
+### Misure in gioco su M1 Max
+
+Le prove locali usano lo stesso salvataggio e la stessa inquadratura su M1 Max con 32 GB, D3DMetal 4.0b3, output 1920×1080, scala 67%, TAA2U e RCAS 0.20. Gli FPS contano i fotogrammi visibili distinti. Le finestre sono brevi e il numero di draw varia, quindi l'attribuzione dei risultati e le prestazioni sostenute restano da verificare.
+
+| Build | FPS visibili | Note |
+| --- | ---: | --- |
+| Wave 14.1 | 7,51 | Riferimento |
+| Wave 15.1.7 | 8,77 | Miglior campione del confronto |
+| Wave 15.1.8 | 8,17 e 7,51 | Esperimento sui descriptor sparsi |
+| Wave 15.1.9 | 7,99 complessivi | Due finestre a regime dopo la correzione della cache in sola lettura |
+| Wave 15.1.10 | 7,42 complessivi | Due finestre diagnostiche con il costruttore BVH disattivato |
+
+Il preflight BVH ha compilato 52 pipeline compute distinte su D3DMetal. Quattro test di attraversamento su GPU fisica sono passati contro il riferimento CPU. Per abilitare il BVH in sicurezza resta da convalidare l'intera sequenza di lettura della dimensione, allocazione e copia compattata. Gli obiettivi di 15 e 30 FPS sostenuti restano aperti. [Test e misure anonime](https://github.com/fabriziodee/3r1-MetalBridge/pull/48).
+
+### Salvataggi durante i benchmark
+
+Il profilo locale delle misure protegge il salvataggio originale e le cache in sola lettura. In quel profilo gli autosalvataggi possono essere rifiutati. Per giocare, usa una directory dati locale scrivibile inizializzata dal tuo salvataggio, con originale e cache ancora protetti. VIctory legge `VICTORY_DATA_DIR` all'avvio. Il launcher standard imposta il percorso del profilo scelto, quindi un launcher personalizzato deve impostare la directory separata dopo aver inizializzato il profilo. La configurazione locale delle misure e la copia del salvataggio restano private.
+
+## Requisiti e avvio rapido
+
+- Mac Apple Silicon, Rosetta, Xcode Command Line Tools, Homebrew, Rustup e MinGW-w64.
+- CrossOver 26.3 come riferimento, con bottle Windows 10 a 64 bit e D3DMetal.
+- Installazione locale autorizzata e compatibile del gioco, DLL DXC Windows x64 dalle release ufficiali.
+
+Segui il [tutorial italiano completo](docs/graphics-v5-tutorial.it.md) prima di eseguire i comandi:
+
+```bash
+git clone https://github.com/fabriziodee/3r1-MetalBridge.git
+cd 3r1-MetalBridge
+bash Setup.command
+bash Play.command --check
+bash Play.command
+```
+
+Il setup compila il runtime e salva i percorsi. Per le sessioni successive usa Play.command. I file di gioco rimangono nella posizione originale; cache e log rimangono locali. FastWine è facoltativo.
+
+Usa `--require-gptk4` con Setup.command per salvare il requisito GPTK 4 per gli avvii successivi. La stessa opzione funziona con Play.command per una singola sessione. Il launcher controlla la versione di D3DMetal selezionata e la presenza delle librerie. `Play.command --wave13 --require-gptk4 --check` indica anche se FastWine è configurato.
+
+## Architettura e profilo Graphics V5
+
+| Componente | Configurazione |
+| --- | --- |
+| Runtime | VIctory, revisione upstream fissata, due patch Graphics V5 |
+| Backend | CrossOver / D3DMetal / Rosetta AVX |
+| Profilo console | Series S |
+| Output / scala | 1920×1080 / 50% |
+| Texture | 70% predefinito; 55% per confronto |
+| Ottimizzazioni | ZeroCopy, raggruppamento copie, recupero mesh shader e texture acqua XOR |
+| FastWine | Opzionale, patch RBTree per CrossOver 26.3 |
+
+Il profilo usa l'upscaler VIctory; MetalFX interno è disattivato. Il setup registra gli hash locali, che il launcher verifica all'avvio. [Patch e verifica tecnica](docs/graphics-v5-checkpoint.md).
+
+## Roadmap
+
+- Rendere ripetibile l'ingresso in storia, con rendering corretto e comandi reattivi.
+- Raggiungere 60 minuti consecutivi di storia ad almeno 8 FPS mediani reali, senza crash o perdita di controllo.
+- Confrontare budget texture, memoria, swap, frame time e FastWine.
+- Validare separatamente 10, 15, 20 e 30 FPS; 60 FPS resta un obiettivo aspirazionale.
+- Riprodurre su un secondo Mac Apple Silicon e verificare audio, salvataggi e transizioni.
+- Verificare lettura delle dimensioni, allocazione e copia compattata del BVH su GPU fisica prima di un confronto a BVH attivo.
+
+[Roadmap completa](ROADMAP.md) · [Progressi e prove storiche](PROGRESS.md)
+
+## Ricerca correlata · Native Metal
+
+[3r1 Native Metal](https://github.com/fabriziodee/3r1-Native-Metal) è un progetto distinto di ricerca Metal ARM64. Graphics V5 rimane il percorso di riferimento VIctory / CrossOver / D3DMetal. I checkpoint e le prestazioni di Native Metal non sono funzionalità rilasciate in Graphics V5.
+
+## Documentazione e storico
+
+| Risorsa | Collegamento |
+| --- | --- |
+| Installazione e troubleshooting | [Italiano](docs/graphics-v5-tutorial.it.md) / [English](docs/graphics-v5-tutorial.md) |
+| Checkpoint Graphics V5 | [Misure, patch e limiti](docs/graphics-v5-checkpoint.md) |
+| Manifest e riproducibilità del runtime | [Controllo facoltativo, in inglese](docs/graphics-v5-reproducible-build.md) |
+| Storico del progetto | [README originale archiviato](README.leonida-archive.md) |
+| Smoke test e contributi | [Test del runtime](docs/victory-macos.md) / [Contribuire](CONTRIBUTING.md) |
+| Upstream e crediti | [README upstream](README.upstream.md) |
+| Issue e CI | [Issues](https://github.com/fabriziodee/3r1-MetalBridge/issues) / [Actions](https://github.com/fabriziodee/3r1-MetalBridge/actions) |
+
+I risultati sintetici storici M1/M4, le prove GPU e i precedenti checkpoint sono conservati nell'archivio e in PROGRESS.md. Non equivalgono a una prova di gameplay completo; le vecchie dichiarazioni sullo stato non sostituiscono il checkpoint V5.
+
+## Contribuire
+
+Cerchiamo tester Apple Silicon: indica chip, RAM, versione macOS/CrossOver, backend, revisione, profilo, cache, durata, scena, FPS reali e frame time. Riporta menu e gameplay separatamente. Condividi solo log anonimizzati e fixture sintetiche originali. [Issue prestazioni #22](https://github.com/fabriziodee/3r1-MetalBridge/issues/22).
+
+## Crediti e licenza
+
+Grazie ai contributori di Leonida e VIctory, inclusa la [revisione VIctory fissata](https://github.com/Ahmet-Dedeler/VIctory/commit/d28238f9da092b4d6a851de01ff5191cfaf295c1), e ai progetti Wine, CrossOver e DirectX Shader Compiler. I componenti di terze parti conservano le rispettive licenze. Questo progetto non è affiliato a Rockstar Games o CodeWeavers.
+
+[GPL-3.0](LICENSE) · [Crediti upstream](README.upstream.md#credits)
+
+## Aggiornamenti precedenti
+
+<details>
+<summary>Aggiornamenti e risultati precedenti</summary>
 
 ## Aggiornamento pubblico — 4 dicembre 2026
 
@@ -99,79 +206,6 @@ Il branch `main` include la [PR #29](https://github.com/fabriziodee/3r1-MetalBri
 
 Per aggiornare un checkout esistente e privo di modifiche locali, usa `git pull --ff-only`. Integrate: [compatibilità D3DMetal 3 (#30)](https://github.com/fabriziodee/3r1-MetalBridge/pull/30), [manifest build (#32)](https://github.com/fabriziodee/3r1-MetalBridge/pull/32), [overlay GPTK (#33)](https://github.com/fabriziodee/3r1-MetalBridge/pull/33), [patch facoltative Rosetta/CPU/UMA (#34)](https://github.com/fabriziodee/3r1-MetalBridge/pull/34), [checkpoint del runtime (#26)](https://github.com/fabriziodee/3r1-MetalBridge/pull/26) e [storage ibrido facoltativo (#24)](https://github.com/fabriziodee/3r1-MetalBridge/pull/24). Le correzioni post-merge unificano la selezione del backend e isolano la build sperimentale. I benchmark successivi dei contributori sono riportati nella sezione iniziale; non costituiscono una nuova validazione locale. [Guida ai profili sperimentali](docs/graphics-v5-experimental.md).
 
-## Requisiti e avvio rapido
-
-- Mac Apple Silicon, Rosetta, Xcode Command Line Tools, Homebrew, Rustup e MinGW-w64.
-- CrossOver 26.3 come riferimento, con bottle Windows 10 a 64 bit e D3DMetal.
-- Installazione locale autorizzata e compatibile del gioco, DLL DXC Windows x64 dalle release ufficiali.
-
-Segui il [tutorial italiano completo](docs/graphics-v5-tutorial.it.md) prima di eseguire i comandi:
-
-```bash
-git clone https://github.com/fabriziodee/3r1-MetalBridge.git
-cd 3r1-MetalBridge
-bash Setup.command
-bash Play.command --check
-bash Play.command
-```
-
-Il setup compila il runtime e salva i percorsi. Per le sessioni successive usa Play.command. I file di gioco rimangono nella posizione originale; cache e log rimangono locali. FastWine è facoltativo.
-
-Usa `--require-gptk4` con Setup.command per salvare il requisito GPTK 4 per gli avvii successivi. La stessa opzione funziona con Play.command per una singola sessione. Il launcher controlla la versione di D3DMetal selezionata e la presenza delle librerie. `Play.command --wave13 --require-gptk4 --check` indica anche se FastWine è configurato.
-
-## Architettura e profilo Graphics V5
-
-| Componente | Configurazione |
-| --- | --- |
-| Runtime | VIctory, revisione upstream fissata, due patch Graphics V5 |
-| Backend | CrossOver / D3DMetal / Rosetta AVX |
-| Profilo console | Series S |
-| Output / scala | 1920×1080 / 50% |
-| Texture | 70% predefinito; 55% per confronto |
-| Ottimizzazioni | ZeroCopy, raggruppamento copie, recupero mesh shader e texture acqua XOR |
-| FastWine | Opzionale, patch RBTree per CrossOver 26.3 |
-
-Il profilo usa l'upscaler VIctory; MetalFX interno è disattivato. Il setup registra gli hash locali, che il launcher verifica all'avvio. [Patch e verifica tecnica](docs/graphics-v5-checkpoint.md).
-
-## Roadmap
-
-- Rendere ripetibile l'ingresso in storia, con rendering corretto e comandi reattivi.
-- Raggiungere 60 minuti consecutivi di storia ad almeno 8 FPS mediani reali, senza crash o perdita di controllo.
-- Confrontare budget texture, memoria, swap, frame time e FastWine.
-- Validare separatamente 10, 15, 20 e 30 FPS; 60 FPS resta un obiettivo aspirazionale.
-- Riprodurre su un secondo Mac Apple Silicon e verificare audio, salvataggi e transizioni.
-- Studiare sincronizzazione dei descriptor, residenza texture a budget limitato, scheduling compute e raggruppamento dei comandi tramite modifiche validate indipendentemente e con provenienza tracciabile. Sono direzioni di ricerca, non funzionalità rilasciate.
-
-[Roadmap completa](ROADMAP.md) · [Progressi e prove storiche](PROGRESS.md)
-
-## Ricerca correlata: Native Metal
-
-[3r1 Native Metal](https://github.com/fabriziodee/3r1-Native-Metal) è un progetto distinto di ricerca Metal ARM64. Graphics V5 rimane il percorso di riferimento VIctory / CrossOver / D3DMetal. I checkpoint e le prestazioni di Native Metal non sono funzionalità rilasciate in Graphics V5.
-
-## Documentazione e storico
-
-| Risorsa | Collegamento |
-| --- | --- |
-| Installazione e troubleshooting | [Italiano](docs/graphics-v5-tutorial.it.md) / [English](docs/graphics-v5-tutorial.md) |
-| Checkpoint Graphics V5 | [Misure, patch e limiti](docs/graphics-v5-checkpoint.md) |
-| Manifest e riproducibilità del runtime | [Controllo facoltativo, in inglese](docs/graphics-v5-reproducible-build.md) |
-| Storico del progetto | [README originale archiviato](README.leonida-archive.md) |
-| Smoke test e contributi | [Test del runtime](docs/victory-macos.md) / [Contribuire](CONTRIBUTING.md) |
-| Upstream e crediti | [README upstream](README.upstream.md) |
-| Issue e CI | [Issues](https://github.com/fabriziodee/3r1-MetalBridge/issues) / [Actions](https://github.com/fabriziodee/3r1-MetalBridge/actions) |
-
-I risultati sintetici storici M1/M4, le prove GPU e i precedenti checkpoint sono conservati nell'archivio e in PROGRESS.md. Non equivalgono a una prova di gameplay completo; le vecchie dichiarazioni sullo stato non sostituiscono il checkpoint V5.
-
-## Contribuire
-
-Cerchiamo tester Apple Silicon: indica chip, RAM, versione macOS/CrossOver, backend, revisione, profilo, cache, durata, scena, FPS reali e frame time. Riporta menu e gameplay separatamente. Condividi solo log anonimizzati e fixture sintetiche originali. [Issue prestazioni #22](https://github.com/fabriziodee/3r1-MetalBridge/issues/22).
-
-## Crediti e licenza
-
-Grazie ai contributori di Leonida e VIctory, inclusa la [revisione VIctory fissata](https://github.com/Ahmet-Dedeler/VIctory/commit/d28238f9da092b4d6a851de01ff5191cfaf295c1), e ai progetti Wine, CrossOver e DirectX Shader Compiler. I componenti di terze parti conservano le rispettive licenze. Questo progetto non è affiliato a Rockstar Games o CodeWeavers.
-
-[GPL-3.0](LICENSE) · [Crediti upstream](README.upstream.md#credits)
-
 ## Wave 13 — profilo sperimentale di correttezza integrato
 
 Un profilo opzionale isolato interviene sugli errori delle fence, sulla durata dei descriptor e sul completamento degli upload. Vedi il [piano di validazione Wave 13](docs/graphics-v5-wave13-correctness.md). Il profilo è integrato, ma la validazione completa del runtime e della GPU fisica resta aperta; Wave 12 resta disponibile.
@@ -179,3 +213,15 @@ Un profilo opzionale isolato interviene sugli errori delle fence, sulla durata d
 ## Wave 14.1 — profilo macOS sperimentale
 
 Usa `Setup.command --wave14` e `Play.command --wave14` per compilare e usare il profilo isolato. La [guida Wave 14.1](docs/graphics-wave14.md) descrive il prewarm delle pipeline, le opzioni GPU sperimentali e lo stato delle verifiche.
+
+### Ripristino runtime M1 Max — 4 dicembre 2026
+
+- Hardware: Apple M1 Max, 32 GB di memoria unificata.
+- Avvio del runtime Wave 13 esistente confermato dall'operatore.
+- CrossOver, GPTK4 e FastWine riutilizzati senza ricompilare.
+- Rilevamento automatico dei percorsi runtime consolidati.
+- Controlli di integrità SHA-256 del runtime superati.
+- Corrispondenza esatta tra binario e patch ancora da verificare.
+- Obiettivo di 30 FPS reali sostenuti ancora da validare.
+
+</details>
