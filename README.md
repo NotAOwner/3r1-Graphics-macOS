@@ -1,18 +1,18 @@
-<h1 align="center">3r1 Graphics macOS</h1>
+<h1 align="center">3r1 MetalBridge</h1>
 
 <p align="center"><strong>Graphics compatibility and performance engineering on Apple Silicon</strong><br>
 VIctory · CrossOver · D3DMetal</p>
 
 <p align="center">
   <a href="#requirements-and-quick-start"><img src="https://img.shields.io/badge/Platform-Apple%20Silicon-374151?style=flat-square" alt="Platform: Apple Silicon"></a>
-  <a href="docs/graphics-v5-experimental.md"><img src="https://img.shields.io/badge/Public%20profile-Waves%207%E2%80%9312-2563eb?style=flat-square" alt="Public profile: Waves 7–12"></a>
+  <a href="docs/graphics-wave14.md"><img src="https://img.shields.io/badge/Experimental-Wave%2014.1-2563eb?style=flat-square" alt="Experimental profile: Wave 14.1"></a>
   <a href="ROADMAP.md"><img src="https://img.shields.io/badge/Status-Experimental-b45309?style=flat-square" alt="Status: Experimental"></a>
 </p>
 <p align="center">
-<a href="https://github.com/fabriziodee/3r1-Graphics-macOS/actions/workflows/ci.yml"><img src="https://github.com/fabriziodee/3r1-Graphics-macOS/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a> <a href="https://github.com/fabriziodee/3r1-Graphics-macOS/actions/workflows/no-game-data.yml"><img src="https://github.com/fabriziodee/3r1-Graphics-macOS/actions/workflows/no-game-data.yml/badge.svg?branch=main" alt="No Game Data"></a> <a href="https://github.com/fabriziodee/3r1-Graphics-macOS/stargazers"><img src="https://img.shields.io/github/stars/fabriziodee/3r1-Graphics-macOS?style=flat-square&color=64748b" alt="GitHub stars"></a>
+<a href="https://github.com/fabriziodee/3r1-MetalBridge/actions/workflows/ci.yml"><img src="https://github.com/fabriziodee/3r1-MetalBridge/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a> <a href="https://github.com/fabriziodee/3r1-MetalBridge/actions/workflows/no-game-data.yml"><img src="https://github.com/fabriziodee/3r1-MetalBridge/actions/workflows/no-game-data.yml/badge.svg?branch=main" alt="No Game Data"></a> <a href="https://github.com/fabriziodee/3r1-MetalBridge/stargazers"><img src="https://img.shields.io/github/stars/fabriziodee/3r1-MetalBridge?style=flat-square&color=64748b" alt="GitHub stars"></a>
 </p>
 
-<p align="center"><a href="README.it.md">Italiano</a> · <a href="docs/graphics-v5-tutorial.md">English guide</a> · <a href="docs/graphics-v5-tutorial.it.md">Guida IT</a> · <a href="PROGRESS.md">Progress</a> · <a href="ROADMAP.md">Roadmap</a> · <a href="https://github.com/fabriziodee/3r1-Graphics-macOS/actions">CI</a></p>
+<p align="center"><a href="README.it.md">Italiano</a> · <a href="docs/graphics-v5-tutorial.md">English guide</a> · <a href="docs/graphics-v5-tutorial.it.md">Guida IT</a> · <a href="PROGRESS.md">Progress</a> · <a href="ROADMAP.md">Roadmap</a> · <a href="https://github.com/fabriziodee/3r1-MetalBridge/actions">CI</a></p>
 <p align="center">Companion project: <a href="https://github.com/fabriziodee/3r1-Native-Metal">Native Metal</a> · <a href="SECURITY.md">Security</a></p>
 
 > [!IMPORTANT]
@@ -24,15 +24,15 @@ VIctory · CrossOver · D3DMetal</p>
 
 ## Overview
 
-3r1 Graphics macOS (formerly Leonida-macOS) is an independent compatibility and performance research project for an authorized compatible Xbox Series copy of GTA VI through VIctory, CrossOver and D3DMetal on Apple Silicon. It is not a native macOS port or an official release. No proprietary game data, executables or keys are distributed.
+3r1 MetalBridge (formerly 3r1 Graphics macOS and Leonida-macOS) is an independent compatibility and performance research project for an authorized compatible Xbox Series copy of GTA VI through VIctory, CrossOver and D3DMetal on Apple Silicon. It is not a native macOS port or an official release. No proprietary game data, executables or keys are distributed.
 
-## Public update — 3 December 2026
+## Public update — 4 December 2026
 
-[PR #43](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/43) by Yomariano is merged. It adds opt-in runtime texture and RAGE 9 MUV material overrides under the isolated performance profile, plus a procedural skin example. The contributor reports 16/16 Rust and 11/11 Python skin tests and live M5 Pro validation; no new FPS benchmark is claimed. The default Graphics V5 path is unchanged. See [experimental profiles](docs/graphics-v5-experimental.md).
+[PR #43](https://github.com/fabriziodee/3r1-MetalBridge/pull/43) by Yomariano is merged. It adds opt-in runtime texture and RAGE 9 MUV material overrides under the isolated performance profile, plus a procedural skin example. The contributor reports 16/16 Rust and 11/11 Python skin tests and live M5 Pro validation; no new FPS benchmark is claimed. The default Graphics V5 path is unchanged. See [experimental profiles](docs/graphics-v5-experimental.md).
 
-[PR #44](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/44) is merged, including the experimental Wave 13 and Wave 14.1 source profiles. Physical GPU validation remains incomplete.
+[Wave 13 / PR #44](https://github.com/fabriziodee/3r1-MetalBridge/pull/44) was merged into `main` on 4 December. It adds an isolated opt-in profile for GPU synchronization, descriptor lifetime and upload completion correctness. Wave 14.1 is also present in `main` as an experimental profile, with texture scheduling and budget guards, optional adaptive streaming and alias notifications, fence error handling, and pipeline collection/prewarm. Physical GPU correctness, stability and performance gains remain unverified. See the [Wave 14.1 guide](docs/graphics-wave14.md).
 
-The [Actions runs](https://github.com/fabriziodee/3r1-Graphics-macOS/actions) report hosted test results separately from local hardware measurements.
+On the [Wave 13 merge commit](https://github.com/fabriziodee/3r1-MetalBridge/commit/1880ff26042ae84484efa01c6ed3c8393f3ad510), [CI](https://github.com/fabriziodee/3r1-MetalBridge/actions/runs/47274356941) and [No Game Data](https://github.com/fabriziodee/3r1-MetalBridge/actions/runs/47274356987) passed; [Runtime](https://github.com/fabriziodee/3r1-MetalBridge/actions/runs/47274356964) was cancelled. Hosted checks are separate from physical GPU measurements.
 
 ## Local Wave 14.1 HD validation — 4 December 2026
 
@@ -54,7 +54,7 @@ The isolated profile booted to the dock scene. Separate CPU and Metal captures a
 
 ## Latest progress — Waves 7–12 (2 December 2026)
 
-The opt-in experimental `--macos-perf` profile includes merged [Waves 7–8 (#36)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/36), [Wave 9 (#38)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/38), [Wave 10 (#39)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/39), and [Wave 11 (#41)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/41), plus Wave 12 open-world CPU & texture-sharpness optimizations. The standard Graphics V5 profile remains separate.
+The opt-in experimental `--macos-perf` profile includes merged [Waves 7–8 (#36)](https://github.com/fabriziodee/3r1-MetalBridge/pull/36), [Wave 9 (#38)](https://github.com/fabriziodee/3r1-MetalBridge/pull/38), [Wave 10 (#39)](https://github.com/fabriziodee/3r1-MetalBridge/pull/39), and [Wave 11 (#41)](https://github.com/fabriziodee/3r1-MetalBridge/pull/41), plus Wave 12 open-world CPU & texture-sharpness optimizations. The standard Graphics V5 profile remains separate.
 
 | Optimization | Reported result |
 | --- | --- |
@@ -72,10 +72,10 @@ Contributor-reported benchmarks by Yomariano on M5 Pro, 64 GB, CrossOver 26.3 an
 
 ### Key contributors
 
-- [Yomariano](https://github.com/yomariano): GPTK/D3DMetal overlay (#33), Rosetta/CPU/UMA optimizations (#34), descriptor caching and GPU synchronization (#36), zero-copy aliases, dynamic mesh shaders, heap synchronization, texture uploads and optional GPU profiler (#38), compile/sweep/readback stall elimination & Darwin indirect-budget fix (#39), native Apple MetalFX 4 Temporal, base-only RCAS, aspect-preserving present & presets (#41), and Wave 12 MIP bias clamping & open-world descriptor/prep optimizations. [Wave 9 report](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22#issuecomment-7322492458).
-- [Pumpinator](https://github.com/Pumpinator): CrossOver launcher fix (#29), build manifests and reproducibility (#32), M6 32 GB benchmarks, MSync, memory pressure, fence and GPU restart diagnostics. Reported an approximately 30-minute freeze-free run with MSync disabled and water/boat physics recovery through texture readback on an external runtime. [MSync test](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22#issuecomment-7301175406) · [Water test](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22#issuecomment-7312435448). His direct Metal benchmark concerns an external fork, not a feature merged here.
+- [Yomariano](https://github.com/yomariano): GPTK/D3DMetal overlay (#33), Rosetta/CPU/UMA optimizations (#34), descriptor caching and GPU synchronization (#36), zero-copy aliases, dynamic mesh shaders, heap synchronization, texture uploads and optional GPU profiler (#38), compile/sweep/readback stall elimination & Darwin indirect-budget fix (#39), native Apple MetalFX 4 Temporal, base-only RCAS, aspect-preserving present & presets (#41), and Wave 12 MIP bias clamping & open-world descriptor/prep optimizations. [Wave 9 report](https://github.com/fabriziodee/3r1-MetalBridge/issues/22#issuecomment-7322492458).
+- [Pumpinator](https://github.com/Pumpinator): CrossOver launcher fix (#29), build manifests and reproducibility (#32), M6 32 GB benchmarks, MSync, memory pressure, fence and GPU restart diagnostics. Reported an approximately 30-minute freeze-free run with MSync disabled and water/boat physics recovery through texture readback on an external runtime. [MSync test](https://github.com/fabriziodee/3r1-MetalBridge/issues/22#issuecomment-7301175406) · [Water test](https://github.com/fabriziodee/3r1-MetalBridge/issues/22#issuecomment-7312435448). His direct Metal benchmark concerns an external fork, not a feature merged here.
 
-[Experimental profiles guide](docs/graphics-v5-experimental.md) · [Performance discussion #22](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22)
+[Experimental profiles guide](docs/graphics-v5-experimental.md) · [Performance discussion #22](https://github.com/fabriziodee/3r1-MetalBridge/issues/22)
 
 ## Gameplay checkpoint — 29 November 2026
 
@@ -95,9 +95,9 @@ Samples use a draw-call threshold to exclude menu and loading telemetry; they do
 
 ## Launcher maintenance — 1 December 2026
 
-The current `main` branch includes [PR #29](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/29), which corrects the CrossOver `--cx-app` runtime path by using the Wine `Z:` drive. It also adds a game-free mocked-Wine regression test. This is a launcher compatibility fix, not a new gameplay benchmark.
+The current `main` branch includes [PR #29](https://github.com/fabriziodee/3r1-MetalBridge/pull/29), which corrects the CrossOver `--cx-app` runtime path by using the Wine `Z:` drive. It also adds a game-free mocked-Wine regression test. This is a launcher compatibility fix, not a new gameplay benchmark.
 
-For an existing clean checkout, use `git pull --ff-only` to update the launcher and documentation. Merged additions: [D3DMetal 3 compatibility (#30)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/30), [build manifests (#32)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/32), [GPTK overlay (#33)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/33), [optional Rosetta/CPU/UMA patches (#34)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/34), [runtime checkpoints (#26)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/26) and [optional hybrid storage (#24)](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/24). Post-merge corrections reconcile backend selection and isolate the experimental build. Subsequent contributor benchmarks are summarized above; they do not establish a new local validation. [Experimental profiles guide](docs/graphics-v5-experimental.md).
+For an existing clean checkout, use `git pull --ff-only` to update the launcher and documentation. Merged additions: [D3DMetal 3 compatibility (#30)](https://github.com/fabriziodee/3r1-MetalBridge/pull/30), [build manifests (#32)](https://github.com/fabriziodee/3r1-MetalBridge/pull/32), [GPTK overlay (#33)](https://github.com/fabriziodee/3r1-MetalBridge/pull/33), [optional Rosetta/CPU/UMA patches (#34)](https://github.com/fabriziodee/3r1-MetalBridge/pull/34), [runtime checkpoints (#26)](https://github.com/fabriziodee/3r1-MetalBridge/pull/26) and [optional hybrid storage (#24)](https://github.com/fabriziodee/3r1-MetalBridge/pull/24). Post-merge corrections reconcile backend selection and isolate the experimental build. Subsequent contributor benchmarks are summarized above; they do not establish a new local validation. [Experimental profiles guide](docs/graphics-v5-experimental.md).
 
 ## Requirements and quick start
 
@@ -108,8 +108,8 @@ For an existing clean checkout, use `git pull --ff-only` to update the launcher 
 Read the [complete step-by-step English tutorial](docs/graphics-v5-tutorial.md) first:
 
 ```bash
-git clone https://github.com/fabriziodee/3r1-Graphics-macOS.git
-cd 3r1-Graphics-macOS
+git clone https://github.com/fabriziodee/3r1-MetalBridge.git
+cd 3r1-MetalBridge
 bash Setup.command
 bash Play.command --check
 bash Play.command
@@ -140,6 +140,7 @@ The profile uses VIctory upscaling; internal MetalFX is disabled. Setup records 
 - Compare texture budgets, memory pressure, swap, frame times and FastWine.
 - Independently validate the 10, 15, 20 and 30 FPS sustained targets; 60 FPS remains aspirational.
 - Reproduce on a second Apple Silicon Mac and validate audio, saves and transitions.
+- Investigate descriptor synchronization, bounded texture residency, compute scheduling and command batching through independently validated, source-traceable changes. These are research directions, not shipped features.
 
 [Full roadmap](ROADMAP.md) · [Progress and historical evidence](PROGRESS.md)
 
@@ -157,13 +158,13 @@ The profile uses VIctory upscaling; internal MetalFX is disabled. Setup records 
 | Leonida project history | [Archived original README](README.leonida-archive.md) |
 | Smoke tests and contributions | [VIctory tests](docs/victory-macos.md) / [Contributing](CONTRIBUTING.md) |
 | Upstream and credits | [Upstream README](README.upstream.md) |
-| Issues and CI | [Issues](https://github.com/fabriziodee/3r1-Graphics-macOS/issues) / [Actions](https://github.com/fabriziodee/3r1-Graphics-macOS/actions) |
+| Issues and CI | [Issues](https://github.com/fabriziodee/3r1-MetalBridge/issues) / [Actions](https://github.com/fabriziodee/3r1-MetalBridge/actions) |
 
 Historical M1/M4 synthetic results, GPU experiments and earlier checkpoints are preserved in the archive and PROGRESS.md. They do not establish complete game compatibility. Older status statements do not supersede the Graphics V5 checkpoint.
 
 ## Help wanted
 
-Apple Silicon testers are welcome: report chip, RAM, macOS/CrossOver versions, backend, revision, profile, cache state, duration, scene, real FPS and frame times. Report menu and gameplay separately. Share sanitized logs and original synthetic fixtures only. [Performance testing issue #22](https://github.com/fabriziodee/3r1-Graphics-macOS/issues/22).
+Apple Silicon testers are welcome: report chip, RAM, macOS/CrossOver versions, backend, revision, profile, cache state, duration, scene, real FPS and frame times. Report menu and gameplay separately. Share sanitized logs and original synthetic fixtures only. [Performance testing issue #22](https://github.com/fabriziodee/3r1-MetalBridge/issues/22).
 
 ## Credits and license
 
@@ -171,9 +172,9 @@ Thanks to the Leonida and VIctory contributors, including the [pinned VIctory up
 
 [GPL-3.0](LICENSE) · [Original upstream credits](README.upstream.md#credits)
 
-## Wave 13 — experimental correctness candidate
+## Wave 13 — merged experimental correctness profile
 
-An isolated opt-in profile addresses tile-fence error handling, presentation descriptor ownership and upload completion. See the [Wave 13 validation plan](docs/graphics-v5-wave13-correctness.md). Rust build, GPU validation and FPS gains are pending; Wave 12 remains available.
+An isolated opt-in profile addresses tile-fence error handling, presentation descriptor ownership and upload completion. See the [Wave 13 validation plan](docs/graphics-v5-wave13-correctness.md). The profile is merged but full runtime and physical GPU validation remain open; Wave 12 remains available.
 
 ## Wave 14.1 — experimental macOS profile
 

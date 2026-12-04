@@ -82,6 +82,59 @@ class TestPlayCommandArgs(unittest.TestCase):
                     expected_patches += ["docs/graphics-v5-rosetta-wide-stores.patch", "docs/graphics-v5-macos-perf.patch"]
                 self.assertEqual(patches.split(), expected_patches)
 
+
+    @unittest.skipIf(os.name == "nt", "POSIX launcher path discovery")
+    def test_consolidated_layout_respects_explicit_overrides(self) -> None:
+        bash = _find_bash()
+        if not bash:
+            self.skipTest("bash not available")
+        with tempfile.TemporaryDirectory(prefix="graphics layout ") as tmp:
+            root = Path(tmp).resolve()
+            scripts = root / "scripts"
+            scripts.mkdir()
+            common = scripts / "graphics-v5-common.sh"
+            shutil.copyfile(REPO_ROOT / "scripts/graphics-v5-common.sh", common)
+            runtime = root / "work" / "runtime"
+            (runtime / "profile-macos-perf-wave14").mkdir(parents=True)
+            (runtime / "bottles").mkdir()
+            (runtime / "CrossOver-GPTK4.app").mkdir()
+            server = runtime / "fastwine" / "bin" / "wineserver"
+            server.parent.mkdir(parents=True)
+            server.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            server.chmod(0o700)
+            home = root / "home"
+            home.mkdir()
+            env = dict(os.environ, HOME=str(home))
+            keys = ("GRAPHICS_V5_HOME", "GRAPHICS_V5_BOTTLES", "GRAPHICS_V5_CROSSOVER_APP",
+                    "GRAPHICS_V5_FAST_SERVER")
+            for key in keys:
+                env.pop(key, None)
+
+            def inspect(**overrides):
+                result = subprocess.run(
+                    [bash, "-c", 'source "$1"; select_runtime_profile 1 0 1; printf "%s\\n" "$STATE" "$BOTTLES" "$CX_APP" "${GRAPHICS_V5_FAST_SERVER:-}"',
+                     "_", str(common)], env=dict(env, **overrides),
+                    capture_output=True, text=True, check=True)
+                return result.stdout.splitlines()
+
+            expected = [str(runtime / "profile-macos-perf-wave14"),
+                        str(runtime / "bottles"), str(runtime / "CrossOver-GPTK4.app"), str(server)]
+            self.assertEqual(inspect(), expected)
+            custom = str(root / "custom fast server")
+            self.assertEqual(inspect(GRAPHICS_V5_FAST_SERVER=custom), expected[:3] + [custom])
+            for key, index in zip(keys[:3], range(3)):
+                with self.subTest(override=key):
+                    path = str(root / "explicit")
+                    actual = inspect(**{key: path})
+                    self.assertEqual(actual[index], path + ("-macos-perf-wave14" if index == 0 else ""))
+                    self.assertNotEqual(actual[0], expected[0])
+                    self.assertEqual(actual[3], "")
+
+            (runtime / "profile-macos-perf-wave14").rmdir()
+            actual = inspect()
+            self.assertEqual(actual[0], str(home / "Library/Application Support/3r1/Graphics-V5-macos-perf-wave14"))
+            self.assertEqual(actual[3], "")
+
     def test_cx_app_uses_quoted_z_drive_path(self) -> None:
         text = PLAY_COMMAND.read_text(encoding="utf-8")
         self.assertIn('"Z:$BIN/victory.exe"', text)
