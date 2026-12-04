@@ -24,6 +24,7 @@ for patch in $PATCHES \
     docs/graphics-wave15.1.7-gpu-command-batches.patch \
     docs/graphics-wave15.1.8-sparse-heap-ranges.patch \
     docs/graphics-wave15.1.10-bvh-preflight.patch \
+    docs/graphics-wave15.1.11-bvh-readback-coverage.patch \
     docs/graphics-wave15.1.10-bvh-synthetic-fixtures.patch; do
     git -C "$src" apply --cached --whitespace=error "$ROOT/$patch"
 done
