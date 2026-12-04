@@ -83,10 +83,17 @@ select_runtime_profile() {
         STATE="${STATE}-macos-perf"
         BIN="$STATE/bin"
         PATCHES="$PATCHES docs/graphics-v5-rosetta-wide-stores.patch docs/graphics-v5-macos-perf.patch"
-        if [ "${2:-0}" -eq 1 ]; then
+        if [ "${2:-0}" -eq 1 ] || [ "${3:-0}" -eq 1 ]; then
             STATE="${STATE}-wave13"
             BIN="$STATE/bin"
             PATCHES="$PATCHES docs/graphics-v5-wave13-correctness.patch"
+        fi
+        if [ "${3:-0}" -eq 1 ]; then
+            STATE="${STATE%-wave13}-wave14"
+            BIN="$STATE/bin"
+            PATCHES="$PATCHES docs/graphics-wave14.1-scheduler.patch docs/graphics-wave13.9.2-scheduler.patch"
+            PATCHES="$PATCHES docs/graphics-wave13.9.3-adaptive-budget.patch docs/graphics-wave13.9.4-fence-wait.patch"
+            PATCHES="$PATCHES docs/graphics-wave13.9.5-alias-textures.patch docs/graphics-wave14-warm-summary.patch"
         fi
     fi
 }

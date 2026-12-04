@@ -89,9 +89,9 @@ class Wave13Tests(unittest.TestCase):
         if os.name != "posix" or not shutil.which("bash"):
             self.skipTest("POSIX Bash required for launcher profile")
         common = ROOT / "scripts/graphics-v5-common.sh"
-        def profile(perf, wave):
+        def profile(perf, wave, wave14=0):
             result = subprocess.run(
-                ["bash", "-c", 'source "$1"; select_runtime_profile "$2" "$3"; printf "%s\\n%s\\n" "$STATE" "$PATCHES"', "_", str(common), str(perf), str(wave)],
+                ["bash", "-c", 'source "$1"; select_runtime_profile "$2" "$3" "$4"; printf "%s\\n%s\\n" "$STATE" "$PATCHES"', "_", str(common), str(perf), str(wave), str(wave14)],
                 env={**os.environ, "GRAPHICS_V5_HOME": "/synthetic/base"},
                 check=True, capture_output=True, text=True,
             ).stdout.splitlines()
@@ -102,10 +102,22 @@ class Wave13Tests(unittest.TestCase):
         self.assertEqual(wave[0], "/synthetic/base-macos-perf-wave13")
         self.assertEqual(wave[1], perf[1] + " docs/graphics-v5-wave13-correctness.patch")
         self.assertNotIn("wave13", plain[1])
+        new_path, new_patches = profile(1, 0, 1)
+        self.assertEqual(new_path, "/synthetic/base-macos-perf-wave14")
+        self.assertEqual(new_patches.split(), wave[1].split() + [
+            "docs/graphics-wave14.1-scheduler.patch",
+            "docs/graphics-wave13.9.2-scheduler.patch",
+            "docs/graphics-wave13.9.3-adaptive-budget.patch",
+            "docs/graphics-wave13.9.4-fence-wait.patch",
+            "docs/graphics-wave13.9.5-alias-textures.patch",
+            "docs/graphics-wave14-warm-summary.patch",
+        ])
+        for name in new_patches.split():
+            self.assertTrue((ROOT / name).is_file(), name)
         for filename in ("Setup.command", "Play.command"):
             content = (ROOT / filename).read_text(encoding="utf-8")
             self.assertIn("--wave13) MACOS_PERF=1; WAVE13=1;", content)
-            self.assertIn('select_runtime_profile "$MACOS_PERF" "$WAVE13"', content)
+            self.assertIn('select_runtime_profile "$MACOS_PERF" "$WAVE13" "$WAVE14"', content)
 
 if __name__ == "__main__":
     unittest.main()

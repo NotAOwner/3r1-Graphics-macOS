@@ -170,3 +170,7 @@ Thanks to the Leonida and VIctory contributors, including the [pinned VIctory up
 ## Wave 13 — experimental correctness candidate
 
 An isolated opt-in profile addresses tile-fence error handling, presentation descriptor ownership and upload completion. See the [Wave 13 validation plan](docs/graphics-v5-wave13-correctness.md). Rust build, GPU validation and FPS gains are pending; Wave 12 remains available.
+
+## Wave 14.1 — experimental macOS profile
+
+Use `Setup.command --wave14` and `Play.command --wave14` to build and use the isolated profile. See the [Wave 14.1 guide](docs/graphics-wave14.md) for pipeline prewarm, optional GPU changes and validation status.

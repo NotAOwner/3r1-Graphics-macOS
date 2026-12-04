@@ -170,3 +170,7 @@ Grazie ai contributori di Leonida e VIctory, inclusa la [revisione VIctory fissa
 ## Wave 13 — candidato sperimentale di correttezza
 
 Un profilo opzionale isolato interviene sugli errori delle fence, sulla durata dei descriptor e sul completamento degli upload. Vedi il [piano di validazione Wave 13](docs/graphics-v5-wave13-correctness.md). Compilazione Rust, verifica GPU e incremento FPS sono ancora da verificare; Wave 12 resta disponibile.
+
+## Wave 14.1 — profilo macOS sperimentale
+
+Usa `Setup.command --wave14` e `Play.command --wave14` per compilare e usare il profilo isolato. La [guida Wave 14.1](docs/graphics-wave14.md) descrive il prewarm delle pipeline, le opzioni GPU sperimentali e lo stato delle verifiche.

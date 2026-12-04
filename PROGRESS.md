@@ -1,5 +1,9 @@
 # macOS progress
 
+## Wave 14.1 · 4 December 2026
+
+The isolated `--wave14` profile builds the pinned VIctory source with the Wave 13 correctness chain, scheduler updates, optional texture experiments and a pipeline collection/prewarm workflow. The Windows x64 release builds offline. Physical GPU correctness and matched gameplay for this profile are pending. [Wave 14.1 guide](docs/graphics-wave14.md).
+
 ## Public development · 3 December 2026
 
 Yomariano's [PR #43](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/43) is merged: optional texture/MUV overrides and procedural skin example. Contributor reports 16 Rust and 11 Python skin tests passing and live M5 Pro validation; no new FPS figure. [Wave 13 / PR #44](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/44) remains draft; the Windows structural-test LF/CRLF issue has a proposed fix, with CI and full build/GPU validation pending. Keep the standard profile and Wave 12 separate.

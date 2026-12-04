@@ -1,5 +1,13 @@
 # macOS roadmap
 
+## Wave 14.1 validation — 4 December 2026
+
+- [x] Apply the complete patch chain to the pinned VIctory snapshot and build the Windows x64 release offline.
+- [ ] Verify missing-event recovery and device removal on Apple Silicon with D3DMetal.
+- [ ] Test optional scheduler and alias changes separately on matched runs, and isolate the catalog crash and the sub-1-FPS stalls.
+
+[Wave 14.1 profile and test scope](docs/graphics-wave14.md).
+
 ## Wave 13 correctness gate — 3 December 2026
 
 - [x] Merge optional texture/MUV override in [PR #43](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/43); keep the baseline unchanged.
