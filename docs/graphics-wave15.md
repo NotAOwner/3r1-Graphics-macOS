@@ -207,5 +207,17 @@ bottle, the two heap-range fixtures and three GPU regressions passed,
 including staged descriptor readback, joined/split command batches with
 fences, and a 64-byte texture readback.
 
-The production profile applies this patch when built with `--wave15`.
-The actual slot extent and FPS impact in gameplay remain to be measured.
+In the same operator-confirmed gameplay view, D3DMetal 4.0b3 logged
+73,286 live buffer views, 1,241,036 slots in the tracked extent, and
+`bitmap_scan=true`. Two distinct-frame captures of approximately 31 seconds
+measured 8.17 and 7.51 visible FPS, with median host draw counts of 5,035 and
+5,837. The earlier Wave 15.1.7 window measured 8.77 visible FPS and 4,971
+median draws. The first 15.1.8 window had 13 median pipelines compiling.
+The second and the 15.1.7 reference had a median of zero. The full
+indexed heap pass (including work outside sparse traversal) measured
+5.95 ms/frame on 15.1.7 and 9.45 and 10.60 ms/frame in the 15.1.8 windows.
+These windows showed no repeatable gain from 15.1.8.
+
+The sparse traversal remains a source-verified experiment. The default
+`--wave15` build chain retains Wave 15.1.7. For experiments, apply the
+15.1.8 patch after the default chain. [In-game measurements](https://github.com/fabriziodee/3r1-MetalBridge/pull/48)
