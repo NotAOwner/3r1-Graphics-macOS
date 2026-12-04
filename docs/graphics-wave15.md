@@ -33,7 +33,7 @@ Windows x64 release and diagnostics test sources passed offline Cargo
 type-checking on the complete patch stack. Native tests of the full
 `victory-gpu` crate are blocked by existing Windows-only references in the
 Wave 14.1 `list.rs` and `resource.rs`; the standalone fixture runs on macOS.
-The candidate has no GPU readback or gameplay measurement.
+The planner timings are CPU measurements. The physical checks are recorded below.
 
 ## Selection from earlier waves
 
@@ -106,3 +106,28 @@ out files. The Windows x64 release and diagnostics test sources passed
 offline Cargo checking. The candidate sources also linked into the existing
 test build directory with Rust 1.98.1 and MinGW. The installed Wave 14.1
 runtime retains its original executable and configuration.
+
+## 15.1.5 · Physical synthetic checks
+
+On M1 Max (32 GB), macOS 27.3, CrossOver 26.3 and D3DMetal 4.0b3,
+six focused Windows tests passed on the candidate. A sampler written as
+raw bytes was mirrored, survived a clean round and was cleared on the
+next dirty round. Upload and readback matched all 64 bytes of an original
+4 × 4 texture. Generation reuse, pipeline worker state and cross-queue
+fence order passed their focused tests.
+
+The existing `views_are_made_beside_the_heap_and_copied_in` test failed on
+both Wave 14.1 and Wave 15.1 in the same backend. Both direct reads of
+opaque CPU descriptor storage returned `None`. This comparison establishes
+the fixture failure precedes Wave 15.1 and leaves byte-level equivalence
+of that staging path unresolved.
+
+The exact test stack can be built with Rust 1.98.1 using
+`cargo test --release --no-run --locked --offline --target x86_64-pc-windows-gnu -p victory-gpu --lib --features diagnostics`.
+The physical test run used the existing bottle, disabled WARP, used
+scratch data and cache paths, and set `VICTORY_REQUIRE_TEST_GPU=1`,
+`VICTORY_LATE_WAIT=3`, `VICTORY_CUT_WAITS=1` and
+`VICTORY_JOIN_EXEC=0`. Under Wine, run the focused tests by exact name and
+require the printed descriptor mirror and texture readback markers.
+The installed runtime was neither rebuilt nor used to launch the game.
+No gameplay FPS was measured.

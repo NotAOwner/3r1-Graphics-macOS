@@ -24,7 +24,8 @@ for patch in $PATCHES \
     docs/graphics-wave15.1.1-descriptor-jobs.patch \
     docs/graphics-wave15.1.2-pipeline-misses.patch \
     docs/graphics-wave15.1.3-ordered-batching.patch \
-    docs/graphics-wave15.1.4-descriptor-generation.patch; do
+    docs/graphics-wave15.1.4-descriptor-generation.patch \
+    docs/graphics-wave15.1.5-hardware-fixtures.patch; do
     git -C "$src" apply --cached --whitespace=error "$ROOT/$patch"
 done
 printf 'Wave 15.1 patch chain verified on %s\n' "$PIN"
