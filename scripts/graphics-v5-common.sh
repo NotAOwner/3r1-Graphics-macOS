@@ -96,6 +96,38 @@ read_runtime() {
 }
 
 PATCHES="docs/graphics-v5-v4-base.patch docs/graphics-v5-xor-water-recovery.patch"
+WAVE15_PATCHES="docs/graphics-wave15.1.1-descriptor-jobs.patch docs/graphics-wave15.1.2-pipeline-misses.patch"
+WAVE15_PATCHES="$WAVE15_PATCHES docs/graphics-wave15.1.3-ordered-batching.patch docs/graphics-wave15.1.4-descriptor-generation.patch"
+WAVE15_PATCHES="$WAVE15_PATCHES docs/graphics-wave15.1.5-hardware-fixtures.patch docs/graphics-wave15.1.6-staged-descriptor-readback.patch"
+WAVE15_PATCHES="$WAVE15_PATCHES docs/graphics-wave15.1.9-shader-cache-write.patch"
+
+build_patch_records() {
+    local root=$1 patch
+    for patch in $PATCHES; do
+        printf 'patch: %s %s\n' "$(/usr/bin/shasum -a 256 "$root/$patch" | cut -d' ' -f1)" "$patch"
+    done
+}
+
+read_wave14_build() {
+    local wave15=$1 root=$2 manifest="$BIN/build-manifest.txt" expected actual
+    if [ "$wave15" -eq 0 ]; then
+        if [ -f "$manifest" ] && /usr/bin/grep -Eq '^patch: [[:xdigit:]]{64} docs/graphics-wave15\.' "$manifest"; then
+            fail 'Il binario installato è Wave 15.1. Usa --wave15.'
+        fi
+        return 0
+    fi
+    [ -f "$manifest" ] || fail 'Serve una build Wave 15.1 verificabile. Il runtime installato è stato preservato.'
+    expected=$(/usr/bin/shasum -a 256 "$BIN/victory.exe" | cut -d' ' -f1)
+    /usr/bin/grep -Fxq "victory.exe: $expected" "$manifest" ||
+        fail 'Il manifesto Wave 15.1 non corrisponde al binario installato.'
+    /usr/bin/grep -Fxq "revision: $PIN" "$manifest" ||
+        fail 'Il manifesto Wave 15.1 usa una revisione sorgente diversa.'
+    expected=$(build_patch_records "$root")
+    actual=$(/usr/bin/grep '^patch: ' "$manifest" || true)
+    [ "$actual" = "$expected" ] ||
+        fail 'Il binario installato usa una catena di patch diversa da Wave 15.1.'
+}
+
 
 # Keep experimental builds, settings, logs and caches separate from the baseline.
 select_runtime_profile() {
@@ -114,6 +146,9 @@ select_runtime_profile() {
             PATCHES="$PATCHES docs/graphics-wave14.1-scheduler.patch docs/graphics-wave13.9.2-scheduler.patch"
             PATCHES="$PATCHES docs/graphics-wave13.9.3-adaptive-budget.patch docs/graphics-wave13.9.4-fence-wait.patch"
             PATCHES="$PATCHES docs/graphics-wave13.9.5-alias-textures.patch docs/graphics-wave14-warm-summary.patch"
+            if [ "${4:-0}" -eq 1 ]; then
+                PATCHES="$PATCHES $WAVE15_PATCHES"
+            fi
         fi
     fi
 }
@@ -133,15 +168,13 @@ rustflags_record() {
 # build command, a description of the flags (FLAGS_RECORD: never raw RUSTFLAGS; see rustflags_record) and the
 # SHA-256 of the unstripped executable it describes.
 write_build_manifest() {
-    local out=$1 root=$2 exe=$3 flags=$4 patch
+    local out=$1 root=$2 exe=$3 flags=$4
     case "$flags" in *$'\n'*|*$'\r'*) fail 'The flags record must be one line.' ;; esac
     {
         printf 'format: graphics-v5-build-manifest 1\n'
         printf 'upstream: %s\n' "$UPSTREAM"
         printf 'revision: %s\n' "$PIN"
-        for patch in $PATCHES; do
-            printf 'patch: %s %s\n' "$(/usr/bin/shasum -a 256 "$root/$patch" | cut -d' ' -f1)" "$patch"
-        done
+        build_patch_records "$root"
         printf 'rustc: %s\n' "$(rustup run 1.98.1 rustc -V)"
         printf 'rustc-host: %s\n' "$(rustup run 1.98.1 rustc -vV | sed -n 's/^host: //p')"
         printf 'cargo: %s\n' "$(rustup run 1.98.1 cargo -V)"

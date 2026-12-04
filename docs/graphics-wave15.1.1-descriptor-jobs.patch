@@ -1,0 +1,124 @@
+diff --git a/crates/victory-gpu/src/descriptor.rs b/crates/victory-gpu/src/descriptor.rs
+--- a/crates/victory-gpu/src/descriptor.rs
++++ b/crates/victory-gpu/src/descriptor.rs
+@@ -10,6 +10,8 @@
+ use crate::object::{self, DESCRIPTOR_HEAP, E_INVALIDARG, HRESULT, Iid, Object, Table, This, guid};
+ use crate::resource::{Memory, PAGEABLE_IIDS};
+ 
++#[cfg(windows)]
++mod dirty_jobs;
+ #[cfg(windows)]
+ pub(crate) mod host;
+ 
+@@ -542,41 +544,12 @@
+         let began = std::time::Instant::now();
+         let taken = written.take(start as usize, end as usize);
+         spent[0] += since(began);
+-        // Merge adjacent dirty ranges, split into <= 512 KiB contiguous runs,
+-        // and pack runs into ~512 KiB jobs so `each_view` has ~100 jobs instead
+-        // of ~800 and each worker reuses one preallocated scratch buffer (zero
+-        // per-chunk NtAllocateVirtualMemory / zero-fill overhead).
++        if taken.is_empty() {
++            continue;
++        }
+         let max_chunk = SYNC_PAGES * crate::watch::PAGE;
+-        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(taken.len());
+-        for (range_from, range_end) in taken {
+-            if let Some(last) = merged.last_mut()
+-                && last.1 == range_from
+-            {
+-                last.1 = range_end;
+-            } else {
+-                merged.push((range_from, range_end));
+-            }
+-        }
+-        let mut jobs: Vec<Vec<(usize, usize)>> = Vec::new();
+-        let mut cur_job: Vec<(usize, usize)> = Vec::new();
+-        let mut cur_bytes = 0usize;
+-        for (range_from, range_end) in merged {
+-            let mut at = range_from;
+-            while at < range_end {
+-                let avail = (max_chunk.saturating_sub(cur_bytes) & !(crate::watch::PAGE - 1)).max(crate::watch::PAGE);
+-                let chunk_end = (at + avail).min(range_end);
+-                cur_job.push((at, chunk_end));
+-                cur_bytes += chunk_end - at;
+-                at = chunk_end;
+-                if cur_bytes >= max_chunk {
+-                    jobs.push(std::mem::take(&mut cur_job));
+-                    cur_bytes = 0;
+-                }
+-            }
+-        }
+-        if !cur_job.is_empty() {
+-            jobs.push(cur_job);
+-        }
++        let jobs = dirty_jobs::DirtyJobs::new(&taken, crate::watch::PAGE, max_chunk);
++        drop(taken);
+         static SYNC_BUFS: [std::sync::Mutex<(Vec<u8>, Vec<u32>)>; 16] =
+             [const { std::sync::Mutex::new((Vec::new(), Vec::new())) }; 16];
+         // A chunk of pages a thread at a time: compared directly against title
+@@ -585,7 +558,7 @@
+         let began = std::time::Instant::now();
+         let copied = host.copied_begin(step as usize);
+         let samplers = heap.samplers();
+-        let found: Vec<std::sync::Mutex<SyncPart>> = jobs.iter().map(|_| Default::default()).collect();
++        let found: Vec<std::sync::Mutex<SyncPart>> = (0..jobs.len()).map(|_| Default::default()).collect();
+         crate::land::each_view(true, found.len(), &|n| {
+             let mut out = SyncPart::default();
+             // Claim a free scratch slot without blocking on another worker.
+@@ -671,7 +644,7 @@
+                 // and already match `copied` so they will not be duplicated.
+                 unsafe { copied.changes(first as u32, &records[..(count * step) as usize], changed) };
+             };
+-            for &(chunk_from, chunk_to) in &jobs[n] {
++            for &(chunk_from, chunk_to) in jobs.get(n) {
+                 let len = chunk_to - chunk_from;
+                 changed.clear();
+                 // Zero-copy fast path: compare 32-byte aligned records straight
+diff --git a/crates/victory-gpu/src/descriptor/dirty_jobs.rs b/crates/victory-gpu/src/descriptor/dirty_jobs.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/victory-gpu/src/descriptor/dirty_jobs.rs
+@@ -0,0 +1,42 @@
++//! Group dirty descriptor ranges into bounded jobs in address order.
++
++pub(super) struct DirtyJobs {
++    ranges: Vec<(usize, usize)>,
++    ends: Vec<usize>,
++}
++
++impl DirtyJobs {
++    /// Ranges come from `Tracked::take`: sorted, disjoint, with adjacent
++    /// spans already merged. Keep the reference page rounding at job splits.
++    pub(super) fn new(taken: &[(usize, usize)], page: usize, limit: usize) -> Self {
++        let mut ranges = Vec::with_capacity(taken.len());
++        let mut ends = Vec::new();
++        let mut used = 0;
++        for &(mut from, to) in taken {
++            while from < to {
++                let available = ((limit - used) & !(page - 1)).max(page);
++                let end = from + (to - from).min(available);
++                ranges.push((from, end));
++                used += end - from;
++                from = end;
++                if used >= limit {
++                    ends.push(ranges.len());
++                    used = 0;
++                }
++            }
++        }
++        if used != 0 {
++            ends.push(ranges.len());
++        }
++        Self { ranges, ends }
++    }
++
++    pub(super) fn len(&self) -> usize {
++        self.ends.len()
++    }
++
++    pub(super) fn get(&self, job: usize) -> &[(usize, usize)] {
++        let first = if job == 0 { 0 } else { self.ends[job - 1] };
++        &self.ranges[first..self.ends[job]]
++    }
++}

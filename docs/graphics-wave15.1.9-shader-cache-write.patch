@@ -1,0 +1,765 @@
+diff --git a/crates/victory-pipeline/src/cache.rs b/crates/victory-pipeline/src/cache.rs
+--- a/crates/victory-pipeline/src/cache.rs
++++ b/crates/victory-pipeline/src/cache.rs
+@@ -13,10 +13,15 @@
+ 
+ impl CacheKey {
+     pub fn new(converter: &dyn Converter, input: &[u8]) -> Self {
++        Self::from_parts(converter.id(), converter.version(), input)
++    }
++
++    /// Builds the same key when the caller already manages conversion.
++    pub fn from_parts(id: &str, version: u32, input: &[u8]) -> Self {
+         let mut h = blake3::Hasher::new();
+-        h.update(converter.id().as_bytes());
++        h.update(id.as_bytes());
+         h.update(&[0]);
+-        h.update(&converter.version().to_le_bytes());
++        h.update(&version.to_le_bytes());
+         h.update(input);
+         CacheKey(h.finalize())
+     }
+@@ -66,6 +71,13 @@
+         let output = converter
+             .convert(input)
+             .with_context(|| format!("converter {} v{}", converter.id(), converter.version()))?;
++        self.publish(&key, &output)?;
++        Ok(path)
++    }
++
++    /// Atomically stores output for a conversion key.
++    pub fn publish(&self, key: &CacheKey, output: &[u8]) -> io::Result<()> {
++        let path = self.path_for(key);
+         let dir = path.parent().expect("hashed path has a parent");
+         // Write-then-rename so readers never see partial output. The bucket
+         // directory is made only when the temp file cannot be (Mac layer: no
+@@ -77,14 +89,13 @@
+             }
+             made => made?,
+         };
+-        let written = file.write_all(&output);
++        let written = file.write_all(output);
+         drop(file);
+         let published = written.and_then(|()| std::fs::rename(&tmp, &path));
+         if published.is_err() {
+             let _ = std::fs::remove_file(&tmp);
+         }
+-        published?;
+-        Ok(path)
++        published
+     }
+ }
+ 
+diff --git a/crates/victory-gpu/src/shader_cache.rs b/crates/victory-gpu/src/shader_cache.rs
+--- a/crates/victory-gpu/src/shader_cache.rs
++++ b/crates/victory-gpu/src/shader_cache.rs
+@@ -3,20 +3,21 @@
+ //! (the BLAKE3 of its sources) and its settings, so a changed translator
+ //! never serves an old translation. Entries go through
+ //! `victory-pipeline`'s content-addressed cache, which writes them
+-//! atomically; an entry that does not read back is translated again.
++//! atomically; an entry that does not read back is translated again. Failed
++//! cache writes do not discard translations needed by the running title.
+ //!
+ //! The entry is our own encoding of [`HostShader`]: a field added to it
+-//! must be added to `encode` and `decode` too (entries of older builds
+-//! are ignored anyway).
++//! must be added to the format's `encode` and `decode` too.
+ 
+ use std::path::PathBuf;
+ use std::sync::OnceLock;
+-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+-
+-use victory_pipeline::{Cache, Converter};
+-use victory_shader::emit::{HostShader, StaticSampler, UserData};
+-use victory_shader::resource::RootIndexedView;
+-use victory_shader::{HwStage, RootType};
++use std::sync::atomic::{AtomicU64, Ordering};
++
++use victory_pipeline::{Cache, CacheKey};
++use victory_shader::emit::HostShader;
++
++mod format;
++use format::{decode, encode};
+ 
+ static CACHE: OnceLock<Cache> = OnceLock::new();
+ static HITS: AtomicU64 = AtomicU64::new(0);
+@@ -110,262 +111,76 @@
+ /// can do decides the form of some programs.
+ pub fn precompile(container: &[u8]) -> Result<bool, String> {
+     let _ = crate::host::host();
+-    let misses = MISSES.load(Ordering::Relaxed);
+-    host_shader(container)?;
+-    // (Counts other threads' misses too: the caller only adds them up.)
+-    Ok(MISSES.load(Ordering::Relaxed) == misses)
++    let Some(cache) = CACHE.get() else {
++        return translate_shader(container).map(|_| true);
++    };
++    let (_, outcome) = cached(cache, &build(), container, translate_shader)?;
++    match outcome {
++        CacheOutcome::Hit => Ok(true),
++        CacheOutcome::Stored => Ok(false),
++        CacheOutcome::WriteFailed(error) => Err(format!("shader cache write: {error}")),
++    }
+ }
+ 
+ /// The translation of a console shader container, from the cache when
+ /// there is one.
+ pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
+-    let translate = |c: &[u8]| victory_shader::emit::translate(c).map_err(|e| e.to_string());
+     match CACHE.get() {
+-        Some(cache) => cached(cache, &build(), container, translate),
+-        None => translate(container),
+-    }
+-}
+-
+-/// The cache entry's converter: the build and the container in, the
+-/// encoded translation out. `ran` tells a miss from a hit.
+-struct Translate<F> {
+-    translate: F,
+-    ran: AtomicBool,
+-}
+-
+-impl<F: Fn(&[u8]) -> Result<HostShader, String> + Send + Sync> Converter for Translate<F> {
+-    fn id(&self) -> &'static str {
+-        "shader.dxil"
+-    }
+-    fn version(&self) -> u32 {
+-        // The build fingerprint in the input does the versioning.
+-        1
+-    }
+-    fn convert(&self, input: &[u8]) -> anyhow::Result<Vec<u8>> {
+-        self.ran.store(true, Ordering::Relaxed);
+-        let shader = (self.translate)(&input[32..]).map_err(anyhow::Error::msg)?;
+-        Ok(encode(&shader))
+-    }
++        Some(cache) => {
++            cached(cache, &build(), container, translate_shader).map(|(shader, _)| shader)
++        }
++        None => translate_shader(container),
++    }
++}
++
++fn translate_shader(container: &[u8]) -> Result<HostShader, String> {
++    victory_shader::emit::translate(container).map_err(|error| error.to_string())
++}
++
++#[derive(Debug)]
++enum CacheOutcome {
++    Hit,
++    Stored,
++    WriteFailed(std::io::Error),
+ }
+ 
+ fn cached(
+     cache: &Cache,
+     build: &[u8; 32],
+     container: &[u8],
+-    translate: impl Fn(&[u8]) -> Result<HostShader, String> + Send + Sync,
+-) -> Result<HostShader, String> {
+-    let input = [&build[..], container].concat();
+-    let converter = Translate {
+-        translate,
+-        ran: AtomicBool::new(false),
++    translate: impl Fn(&[u8]) -> Result<HostShader, String>,
++) -> Result<(HostShader, CacheOutcome), String> {
++    // Preserve the existing key and encoding so warm entries stay usable.
++    let key = CacheKey::from_parts("shader.dxil", 1, &[&build[..], container].concat());
++    let path = cache.path_for(&key);
++    if let Some(shader) = crate::mac::read_file(&path).ok().and_then(|b| decode(&b)) {
++        HITS.fetch_add(1, Ordering::Relaxed);
++        tracing::debug!(path = %path.display(), "shader from the cache");
++        return Ok((shader, CacheOutcome::Hit));
++    }
++
++    let shader = translate(container)?;
++    MISSES.fetch_add(1, Ordering::Relaxed);
++    // Disk storage is optional. The shader retains this translation in memory.
++    let outcome = match cache.publish(&key, &encode(&shader)) {
++        Ok(()) => {
++            tracing::debug!(path = %path.display(), "shader translated and cached");
++            CacheOutcome::Stored
++        }
++        Err(error) => {
++            tracing::debug!(%error, "shader translated without cache write");
++            CacheOutcome::WriteFailed(error)
++        }
+     };
+-    for _ in 0..2 {
+-        let path = cache
+-            .get_or_convert(&converter, &input)
+-            .map_err(|e| format!("{e:#}"))?;
+-        if let Some(shader) = crate::mac::read_file(&path).ok().and_then(|b| decode(&b)) {
+-            let (counter, what) = if converter.ran.load(Ordering::Relaxed) {
+-                (&MISSES, "translated and cached")
+-            } else {
+-                (&HITS, "from the cache")
+-            };
+-            counter.fetch_add(1, Ordering::Relaxed);
+-            tracing::debug!(path = %path.display(), "shader {what}");
+-            return Ok(shader);
+-        }
+-        tracing::debug!(path = %path.display(), "unreadable shader cache entry; translating again");
+-        let _ = std::fs::remove_file(&path);
+-    }
+-    MISSES.fetch_add(1, Ordering::Relaxed);
+-    (converter.translate)(container)
+-}
+-
+-const MAGIC: &[u8; 4] = b"VSH1";
+-const STAGES: [HwStage; 8] = [
+-    HwStage::Ls,
+-    HwStage::Hs,
+-    HwStage::Es,
+-    HwStage::Gs,
+-    HwStage::Vs,
+-    HwStage::Ps,
+-    HwStage::Ms,
+-    HwStage::Cs,
+-];
+-
+-fn root_code(r: RootType) -> u32 {
+-    match r {
+-        RootType::Constants => 0,
+-        RootType::Descriptor => 1,
+-        RootType::Table => 2,
+-        RootType::ImmediateSampler => 3,
+-        RootType::ResourceHeap => 4,
+-        RootType::SamplerHeap => 5,
+-        RootType::Other(x) => 6 + x,
+-    }
+-}
+-
+-fn root_type(code: u32) -> RootType {
+-    match code {
+-        0 => RootType::Constants,
+-        1 => RootType::Descriptor,
+-        2 => RootType::Table,
+-        3 => RootType::ImmediateSampler,
+-        4 => RootType::ResourceHeap,
+-        5 => RootType::SamplerHeap,
+-        x => RootType::Other(x - 6),
+-    }
+-}
+-
+-/// Little-endian words and length-prefixed lists.
+-fn encode(s: &HostShader) -> Vec<u8> {
+-    let mut out = MAGIC.to_vec();
+-    let word = |out: &mut Vec<u8>, v: u32| out.extend(v.to_le_bytes());
+-    let stage = STAGES.iter().position(|&x| x == s.stage).unwrap_or(0) as u32;
+-    word(&mut out, stage);
+-    word(&mut out, s.dxil.len() as u32);
+-    out.extend(&s.dxil);
+-    word(&mut out, s.user_data.len() as u32);
+-    for u in &s.user_data {
+-        for v in [u.index, u32::from(u.slot), root_code(u.root), u.dword] {
+-            word(&mut out, v);
+-        }
+-    }
+-    word(&mut out, s.samplers.len() as u32);
+-    for sampler in &s.samplers {
+-        for &v in sampler {
+-            word(&mut out, v);
+-        }
+-    }
+-    word(&mut out, s.static_samplers.len() as u32);
+-    for t in &s.static_samplers {
+-        let [u, v, w] = t.address;
+-        let words = [
+-            t.filter,
+-            u,
+-            v,
+-            w,
+-            t.mip_lod_bias.to_bits(),
+-            t.max_anisotropy,
+-            t.comparison,
+-            t.border,
+-            t.min_lod.to_bits(),
+-            t.max_lod.to_bits(),
+-        ];
+-        for v in words {
+-            word(&mut out, v);
+-        }
+-    }
+-    for slots in [&s.root_cbvs, &s.root_srvs, &s.root_uavs] {
+-        word(&mut out, slots.len() as u32);
+-        out.extend(slots);
+-    }
+-    word(&mut out, s.root_indexed_views.len() as u32);
+-    for view in &s.root_indexed_views {
+-        for value in [
+-            u32::from(view.table_slot),
+-            u32::from(view.constant_slot),
+-            view.constant_dword,
+-            view.byte_offset,
+-            u32::from(view.shift),
+-        ] {
+-            word(&mut out, value);
+-        }
+-    }
+-    word(&mut out, s.half_views.len() as u32);
+-    for &(slot, dword) in &s.half_views {
+-        word(&mut out, u32::from(slot));
+-        word(&mut out, dword);
+-    }
+-    out
+-}
+-
+-fn decode(bytes: &[u8]) -> Option<HostShader> {
+-    struct Reader<'a>(&'a [u8]);
+-    impl<'a> Reader<'a> {
+-        fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+-            let (head, rest) = self.0.split_at_checked(n)?;
+-            self.0 = rest;
+-            Some(head)
+-        }
+-        fn word(&mut self) -> Option<u32> {
+-            Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+-        }
+-        fn list(&mut self) -> Option<Vec<u8>> {
+-            let n = self.word()? as usize;
+-            Some(self.take(n)?.to_vec())
+-        }
+-    }
+-    let mut r = Reader(bytes);
+-    if r.take(4)? != MAGIC {
+-        return None;
+-    }
+-    let stage = *STAGES.get(r.word()? as usize)?;
+-    let dxil = r.list()?;
+-    let n = r.word()? as usize;
+-    let mut user_data = Vec::with_capacity(n.min(256));
+-    for _ in 0..n {
+-        user_data.push(UserData {
+-            index: r.word()?,
+-            slot: u8::try_from(r.word()?).ok()?,
+-            root: root_type(r.word()?),
+-            dword: r.word()?,
+-        });
+-    }
+-    let n = r.word()? as usize;
+-    let mut samplers = Vec::with_capacity(n.min(256));
+-    for _ in 0..n {
+-        samplers.push([r.word()?, r.word()?, r.word()?, r.word()?]);
+-    }
+-    let n = r.word()? as usize;
+-    let mut static_samplers = Vec::with_capacity(n.min(256));
+-    for _ in 0..n {
+-        static_samplers.push(StaticSampler {
+-            filter: r.word()?,
+-            address: [r.word()?, r.word()?, r.word()?],
+-            mip_lod_bias: f32::from_bits(r.word()?),
+-            max_anisotropy: r.word()?,
+-            comparison: r.word()?,
+-            border: r.word()?,
+-            min_lod: f32::from_bits(r.word()?),
+-            max_lod: f32::from_bits(r.word()?),
+-        });
+-    }
+-    let root_cbvs = r.list()?;
+-    let root_srvs = r.list()?;
+-    let root_uavs = r.list()?;
+-    let n = r.word()? as usize;
+-    let mut root_indexed_views = Vec::with_capacity(n.min(256));
+-    for _ in 0..n {
+-        root_indexed_views.push(RootIndexedView {
+-            table_slot: u8::try_from(r.word()?).ok()?,
+-            constant_slot: u8::try_from(r.word()?).ok()?,
+-            constant_dword: r.word()?,
+-            byte_offset: r.word()?,
+-            shift: u8::try_from(r.word()?).ok().filter(|&s| s < 32)?,
+-        });
+-    }
+-    let n = r.word()? as usize;
+-    let mut half_views = Vec::with_capacity(n.min(256));
+-    for _ in 0..n {
+-        half_views.push((u8::try_from(r.word()?).ok()?, r.word()?));
+-    }
+-    r.0.is_empty().then_some(HostShader {
+-        stage,
+-        dxil,
+-        user_data,
+-        samplers,
+-        static_samplers,
+-        root_cbvs,
+-        root_srvs,
+-        root_uavs,
+-        root_indexed_views,
+-        half_views,
+-    })
++    Ok((shader, outcome))
+ }
+ 
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use victory_shader::emit::{StaticSampler, UserData};
++    use victory_shader::resource::RootIndexedView;
++    use victory_shader::{HwStage, RootType};
+ 
+     fn shader() -> HostShader {
+         HostShader {
+@@ -409,26 +224,70 @@
+             runs.fetch_add(1, Ordering::Relaxed);
+             Ok(shader())
+         };
+-        assert_eq!(cached(&cache, &build, container, translate), Ok(shader()));
+-        assert_eq!(cached(&cache, &build, container, translate), Ok(shader()));
++        assert_eq!(
++            cached(&cache, &build, container, translate).unwrap().0,
++            shader()
++        );
++        assert_eq!(
++            cached(&cache, &build, container, translate).unwrap().0,
++            shader()
++        );
+         assert_eq!(runs.load(Ordering::Relaxed), 1, "the second came from disk");
+ 
+         // Another build translates again.
+-        assert_eq!(cached(&cache, &[8; 32], container, translate), Ok(shader()));
++        assert_eq!(
++            cached(&cache, &[8; 32], container, translate).unwrap().0,
++            shader()
++        );
+         assert_eq!(runs.load(Ordering::Relaxed), 2);
+ 
+         // A damaged entry is a miss, translated and stored again.
+         for e in walk(dir.path()) {
+             std::fs::write(e, b"VSH1 broken").unwrap();
+         }
+-        assert_eq!(cached(&cache, &build, container, translate), Ok(shader()));
++        assert_eq!(
++            cached(&cache, &build, container, translate).unwrap().0,
++            shader()
++        );
+         assert_eq!(runs.load(Ordering::Relaxed), 3);
+-        assert_eq!(cached(&cache, &build, container, translate), Ok(shader()));
++        assert_eq!(
++            cached(&cache, &build, container, translate).unwrap().0,
++            shader()
++        );
+         assert_eq!(runs.load(Ordering::Relaxed), 3);
+ 
+         // Failures are not stored.
+         let fail = |_: &[u8]| Err::<HostShader, _>("unsupported".to_owned());
+         assert!(cached(&cache, &build, b"other", fail).is_err());
++    }
++
++    #[test]
++    fn failed_cache_write_keeps_the_translation() {
++        let dir = tempfile::tempdir().unwrap();
++        let cache = Cache::open(dir.path()).unwrap();
++        let build = [7u8; 32];
++        let container = b"a cold shader";
++        let key = CacheKey::from_parts("shader.dxil", 1, &[&build[..], container].concat());
++        let path = cache.path_for(&key);
++        let bucket = path.parent().unwrap();
++        std::fs::write(bucket, b"preserved").unwrap();
++
++        assert!(cache.publish(&key, b"cannot be written").is_err());
++        let runs = AtomicU64::new(0);
++        let got = cached(&cache, &build, container, |input| {
++            assert_eq!(input, container);
++            runs.fetch_add(1, Ordering::Relaxed);
++            Ok(shader())
++        });
++        let (actual, outcome) = got.unwrap();
++        assert_eq!(actual, shader());
++        assert!(matches!(outcome, CacheOutcome::WriteFailed(_)));
++        assert_eq!(runs.load(Ordering::Relaxed), 1);
++        assert_eq!(std::fs::read(bucket).unwrap(), b"preserved");
++        assert_eq!(
++            cached(&cache, &build, container, |_| Err("unsupported".into())).unwrap_err(),
++            "unsupported"
++        );
+     }
+ 
+     fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
+diff --git a/crates/victory-gpu/src/shader_cache/format.rs b/crates/victory-gpu/src/shader_cache/format.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/victory-gpu/src/shader_cache/format.rs
+@@ -0,0 +1,188 @@
++//! Binary format for translated shader cache entries.
++
++use victory_shader::emit::{HostShader, StaticSampler, UserData};
++use victory_shader::resource::RootIndexedView;
++use victory_shader::{HwStage, RootType};
++
++const MAGIC: &[u8; 4] = b"VSH1";
++const STAGES: [HwStage; 8] = [
++    HwStage::Ls,
++    HwStage::Hs,
++    HwStage::Es,
++    HwStage::Gs,
++    HwStage::Vs,
++    HwStage::Ps,
++    HwStage::Ms,
++    HwStage::Cs,
++];
++
++fn root_code(r: RootType) -> u32 {
++    match r {
++        RootType::Constants => 0,
++        RootType::Descriptor => 1,
++        RootType::Table => 2,
++        RootType::ImmediateSampler => 3,
++        RootType::ResourceHeap => 4,
++        RootType::SamplerHeap => 5,
++        RootType::Other(x) => 6 + x,
++    }
++}
++
++fn root_type(code: u32) -> RootType {
++    match code {
++        0 => RootType::Constants,
++        1 => RootType::Descriptor,
++        2 => RootType::Table,
++        3 => RootType::ImmediateSampler,
++        4 => RootType::ResourceHeap,
++        5 => RootType::SamplerHeap,
++        x => RootType::Other(x - 6),
++    }
++}
++
++/// Little-endian words and length-prefixed lists.
++pub(super) fn encode(s: &HostShader) -> Vec<u8> {
++    let mut out = MAGIC.to_vec();
++    let word = |out: &mut Vec<u8>, v: u32| out.extend(v.to_le_bytes());
++    let stage = STAGES.iter().position(|&x| x == s.stage).unwrap_or(0) as u32;
++    word(&mut out, stage);
++    word(&mut out, s.dxil.len() as u32);
++    out.extend(&s.dxil);
++    word(&mut out, s.user_data.len() as u32);
++    for u in &s.user_data {
++        for v in [u.index, u32::from(u.slot), root_code(u.root), u.dword] {
++            word(&mut out, v);
++        }
++    }
++    word(&mut out, s.samplers.len() as u32);
++    for sampler in &s.samplers {
++        for &v in sampler {
++            word(&mut out, v);
++        }
++    }
++    word(&mut out, s.static_samplers.len() as u32);
++    for t in &s.static_samplers {
++        let [u, v, w] = t.address;
++        let words = [
++            t.filter,
++            u,
++            v,
++            w,
++            t.mip_lod_bias.to_bits(),
++            t.max_anisotropy,
++            t.comparison,
++            t.border,
++            t.min_lod.to_bits(),
++            t.max_lod.to_bits(),
++        ];
++        for v in words {
++            word(&mut out, v);
++        }
++    }
++    for slots in [&s.root_cbvs, &s.root_srvs, &s.root_uavs] {
++        word(&mut out, slots.len() as u32);
++        out.extend(slots);
++    }
++    word(&mut out, s.root_indexed_views.len() as u32);
++    for view in &s.root_indexed_views {
++        for value in [
++            u32::from(view.table_slot),
++            u32::from(view.constant_slot),
++            view.constant_dword,
++            view.byte_offset,
++            u32::from(view.shift),
++        ] {
++            word(&mut out, value);
++        }
++    }
++    word(&mut out, s.half_views.len() as u32);
++    for &(slot, dword) in &s.half_views {
++        word(&mut out, u32::from(slot));
++        word(&mut out, dword);
++    }
++    out
++}
++
++pub(super) fn decode(bytes: &[u8]) -> Option<HostShader> {
++    struct Reader<'a>(&'a [u8]);
++    impl<'a> Reader<'a> {
++        fn take(&mut self, n: usize) -> Option<&'a [u8]> {
++            let (head, rest) = self.0.split_at_checked(n)?;
++            self.0 = rest;
++            Some(head)
++        }
++        fn word(&mut self) -> Option<u32> {
++            Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
++        }
++        fn list(&mut self) -> Option<Vec<u8>> {
++            let n = self.word()? as usize;
++            Some(self.take(n)?.to_vec())
++        }
++    }
++    let mut r = Reader(bytes);
++    if r.take(4)? != MAGIC {
++        return None;
++    }
++    let stage = *STAGES.get(r.word()? as usize)?;
++    let dxil = r.list()?;
++    let n = r.word()? as usize;
++    let mut user_data = Vec::with_capacity(n.min(256));
++    for _ in 0..n {
++        user_data.push(UserData {
++            index: r.word()?,
++            slot: u8::try_from(r.word()?).ok()?,
++            root: root_type(r.word()?),
++            dword: r.word()?,
++        });
++    }
++    let n = r.word()? as usize;
++    let mut samplers = Vec::with_capacity(n.min(256));
++    for _ in 0..n {
++        samplers.push([r.word()?, r.word()?, r.word()?, r.word()?]);
++    }
++    let n = r.word()? as usize;
++    let mut static_samplers = Vec::with_capacity(n.min(256));
++    for _ in 0..n {
++        static_samplers.push(StaticSampler {
++            filter: r.word()?,
++            address: [r.word()?, r.word()?, r.word()?],
++            mip_lod_bias: f32::from_bits(r.word()?),
++            max_anisotropy: r.word()?,
++            comparison: r.word()?,
++            border: r.word()?,
++            min_lod: f32::from_bits(r.word()?),
++            max_lod: f32::from_bits(r.word()?),
++        });
++    }
++    let root_cbvs = r.list()?;
++    let root_srvs = r.list()?;
++    let root_uavs = r.list()?;
++    let n = r.word()? as usize;
++    let mut root_indexed_views = Vec::with_capacity(n.min(256));
++    for _ in 0..n {
++        root_indexed_views.push(RootIndexedView {
++            table_slot: u8::try_from(r.word()?).ok()?,
++            constant_slot: u8::try_from(r.word()?).ok()?,
++            constant_dword: r.word()?,
++            byte_offset: r.word()?,
++            shift: u8::try_from(r.word()?).ok().filter(|&s| s < 32)?,
++        });
++    }
++    let n = r.word()? as usize;
++    let mut half_views = Vec::with_capacity(n.min(256));
++    for _ in 0..n {
++        half_views.push((u8::try_from(r.word()?).ok()?, r.word()?));
++    }
++    r.0.is_empty().then_some(HostShader {
++        stage,
++        dxil,
++        user_data,
++        samplers,
++        static_samplers,
++        root_cbvs,
++        root_srvs,
++        root_uavs,
++        root_indexed_views,
++        half_views,
++    })
++}
+diff --git a/crates/victory-gpu/build.rs b/crates/victory-gpu/build.rs
+--- a/crates/victory-gpu/build.rs
++++ b/crates/victory-gpu/build.rs
+@@ -22,7 +22,7 @@
+     // The translator, what it is built from, and the form entries are kept in.
+     let mut all = vec![
+         crates.join("victory-shader/Cargo.toml"),
+-        here.join("src/shader_cache.rs"),
++        here.join("src/shader_cache/format.rs"),
+         root.join("Cargo.lock"),
+         root.join("rust-toolchain.toml"),
+     ];
+@@ -41,7 +41,15 @@
+         hash.update(&bytes);
+     }
+     println!("cargo:rerun-if-changed=build.rs");
+-    println!("cargo:rustc-env=VICTORY_TRANSLATOR={}", hash.finalize().to_hex());
++    let fingerprint = hash.finalize().to_hex();
++    // Wave 14.1–15.1.7 hashed the cache runtime together with the on-disk
++    // format. Preserve its keys only for the exact same translator and
++    // format inputs. Changes to either get a new fingerprint automatically.
++    let fingerprint = match fingerprint.as_str() {
++        "3cad51ab7128fed81d2ce48d78b3dae53de795ce886e359f6981ec5b5e023492" => "73ad106d6fa15a0dde35438c9c02791a068ed02c90044b73c8c44612b1498069",
++        other => other,
++    };
++    println!("cargo:rustc-env=VICTORY_TRANSLATOR={fingerprint}");
+     build_stamp();
+ }
+ 
+diff --git a/crates/victory-gpu/src/draw.rs b/crates/victory-gpu/src/draw.rs
+--- a/crates/victory-gpu/src/draw.rs
++++ b/crates/victory-gpu/src/draw.rs
+@@ -799,13 +799,15 @@
+ /// The draws dropped since [`take_dropped`].
+ #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
+ pub(crate) fn dropped_now() -> u64 {
+-    DROPPED.load(Ordering::Relaxed)
+-}
+-
+-/// Draws, mesh dispatches and dispatches recorded but not run on the host
+-/// (no host pipeline) since the last call.
+-pub(crate) fn take_dropped() -> u64 {
+-    DROPPED.swap(0, Ordering::Relaxed)
++    DROPPED.load(Ordering::Relaxed) + BVH_SKIPPED.load(Ordering::Relaxed)
++}
++
++/// Recorded operations dropped since the last call (total and the subset
++/// skipped by the BVH builder guard).
++pub(crate) fn take_dropped() -> (u64, u64) {
++    let other = DROPPED.swap(0, Ordering::Relaxed);
++    let bvh = BVH_SKIPPED.swap(0, Ordering::Relaxed);
++    (other + bvh, bvh)
+ }
+ /// A root SRV's dynamic slot in a list, and the host copy it shows.
+ type RootSlot = (u32, Option<std::sync::Arc<crate::shadow::Shadow>>);
+@@ -1022,6 +1024,7 @@
+ /// as before, they counted as not there at all).
+ pub(crate) static HEAP_TEXTURES_PARTLY: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+ static DROPPED: crate::read_mostly::Counter = crate::read_mostly::Counter::new();
++static BVH_SKIPPED: crate::read_mostly::Counter = crate::read_mostly::Counter::new();
+ 
+ /// Marks the last traced draw as not run on the host.
+ #[cfg(feature = "diagnostics")]
+@@ -3605,7 +3608,7 @@
+         // The ray-tracing structure builder's stages run all or none.
+         if crate::pipeline::is_builder(self.pipeline as This) && !crate::pipeline::builder_runs() {
+             self.mark_skipped_tables();
+-            DROPPED.fetch_add(1, Ordering::Relaxed);
++            BVH_SKIPPED.fetch_add(1, Ordering::Relaxed);
+             #[cfg(feature = "diagnostics")]
+             {
+                 crate::pipeline::note_why("a stage of the ray-tracing structure builder, which is off".to_owned());
+diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
+--- a/crates/victory-gpu/src/host.rs
++++ b/crates/victory-gpu/src/host.rs
+@@ -10404,7 +10404,9 @@
+         let [back_ms, back_mb] = [0, 1].map(|i| {
+             COPY_BACK[i].swap(0, Ordering::Relaxed) as f64 / [1e3, 1e6][i] / frames
+         });
+-        let dropped = crate::draw::take_dropped() as f64 / frames;
++        let (dropped, bvh_skipped) = crate::draw::take_dropped();
++        let dropped = dropped as f64 / frames;
++        let bvh_skipped = bvh_skipped as f64 / frames;
+         let indirect = crate::list::take_indirect() as f64 / frames;
+         let mesh_largest = MESH_GROUPS[0].swap(0, Ordering::Relaxed);
+         let mesh_groups = MESH_GROUPS[1].swap(0, Ordering::Relaxed) as f64 / frames;
+@@ -10581,7 +10583,7 @@
+                 "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} preparing: copies {copy_ms:.1} ms \
+                  {copy_mb:.1} MB, textures {texture_ms:.1} ms {texture_mb:.1} MB; {gpu:.1} on the \
+                  GPU; {back_ms:.1} copying back {back_mb:.1} MB), {draws:.0} draws/frame, \
+-                 dropped {dropped:.0} without a host pipeline ({making} being made) and \
++                 dropped {dropped:.0} ({bvh_skipped:.1} BVH dispatches skipped, {making} pipelines being made) and \
+                  {indirect:.0} indirect; heap buffers {picked:.1} passes {picked_ms:.1} ms;                  texture slots written so far: {placed} placed, {objects} of objects; \
+                  textures picked by index: {picked_textures} uploaded so far ({picked_mb} MB), \
+                  {picked_waiting} waiting, {picked_away} passed over unmapped; depth textures with                  unordered access: {du0} made, bound as depth {du1}x, cleared as depth {du2}x,                  unordered views refused {du3}x; buffer views left null as the host would refuse them: {refused}",

@@ -53,6 +53,8 @@ def unknown_flags(pages, code):
     for page, text in sorted(pages.items()):
         for n, line in enumerate(text.split("\n"), 1):
             for flag in sorted(set(FLAG.findall(line))):
+                if flag == "--no-run" and "cargo test " in line:
+                    continue
                 if flag not in FOREIGN and flag not in code and not (page in WINE_GUIDES and flag in WINE_CONFIGURE_FLAGS):
                     out.append((f"{page}:{n}", flag))
     return out
@@ -105,6 +107,10 @@ class DocsCliFlags(unittest.TestCase):
         self.assertEqual(tool_flag_mismatches(pages, sources), [("docs/a.md:3", "tools/x.py", "--old")])
         sources["tools/x.py"] += ' "--" + name'
         self.assertEqual(tool_flag_mismatches(pages, sources), [])
+
+    def test_cargo_no_run_is_recognized_only_on_a_cargo_test_line(self):
+        pages = {"docs/a.md": "`cargo test --no-run`\n`tools/test.py --no-run`\n"}
+        self.assertEqual(unknown_flags(pages, ""), [("docs/a.md:2", "--no-run")])
 
     def test_docs_name_existing_flags(self):
         files = tracked_files()

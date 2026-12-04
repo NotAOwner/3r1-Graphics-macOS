@@ -16,6 +16,7 @@ CHECK=0
 MACOS_PERF=0
 WAVE13=0
 WAVE14=0
+WAVE15=0
 PIPELINE_BOOK=0
 WARM_USED=0
 REQUIRE_GPTK4=0
@@ -61,13 +62,14 @@ while [ "$#" -gt 0 ]; do
             FAST_SERVER=$2; shift 2 ;;
         --pipeline-book) PIPELINE_BOOK=1; shift ;;
         --warm-used) WARM_USED=1; shift ;;
+        --wave15) MACOS_PERF=1; WAVE14=1; WAVE15=1; shift ;;
         --wave14) MACOS_PERF=1; WAVE14=1; shift ;;
         --wave13) MACOS_PERF=1; WAVE13=1; shift ;;
         --macos-perf) MACOS_PERF=1; shift ;;
         --require-gptk4) REQUIRE_GPTK4=1; shift ;;
         --check) CHECK=1; shift ;;
         --help|-h)
-            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--macos-perf [--sharp-30 | --quality-1440p | --quality-4k] [--console series-s|series-x] [--resolution 1920x1080|2560x1440|3840x2160] [--render-scale 0.35|0.4|0.5|0.67] [--texture-budget 85|70|55] [--metalfx 0|1] [--sharp 0.0..1.0] [--teletubby [purple|green|yellow|red|duo|off]]] [--wave13 | --wave14 [--pipeline-book | --warm-used]] [--require-gptk4] [--check]\n'
+            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--macos-perf [--sharp-30 | --quality-1440p | --quality-4k] [--console series-s|series-x] [--resolution 1920x1080|2560x1440|3840x2160] [--render-scale 0.35|0.4|0.5|0.67] [--texture-budget 85|70|55] [--metalfx 0|1] [--sharp 0.0..1.0] [--teletubby [purple|green|yellow|red|duo|off]]] [--wave13 | --wave14 | --wave15] [--pipeline-book | --warm-used] [--require-gptk4] [--check]\n'
             exit 0 ;;
         *) fail "Opzione sconosciuta: $1. Usa --help." ;;
     esac
@@ -76,15 +78,15 @@ if [ "$MACOS_PERF" -eq 0 ] && { [ "$PERF_OPTS_USED" -eq 1 ] || [ "$BUDGET" = "85
     fail 'Le opzioni --console, --resolution, --render-scale, --metalfx, --sharp, --teletubby e --texture-budget 85 richiedono --macos-perf.'
 fi
 if [ "$WAVE13" -eq 1 ] && [ "$WAVE14" -eq 1 ]; then
-    fail 'Scegli un solo profilo tra --wave13 e --wave14.'
+    fail 'Scegli --wave13 oppure un profilo --wave14/--wave15.'
 fi
 if [ "$PIPELINE_BOOK" -eq 1 ] && [ "$WARM_USED" -eq 1 ]; then
     fail 'Scegli --pipeline-book per la raccolta o --warm-used per preparare la cache.'
 fi
 if [ "$WAVE14" -eq 0 ] && { [ "$PIPELINE_BOOK" -eq 1 ] || [ "$WARM_USED" -eq 1 ]; }; then
-    fail 'Le opzioni --pipeline-book e --warm-used richiedono --wave14.'
+    fail 'Le opzioni --pipeline-book e --warm-used richiedono --wave14 o --wave15.'
 fi
-select_runtime_profile "$MACOS_PERF" "$WAVE13" "$WAVE14"
+select_runtime_profile "$MACOS_PERF" "$WAVE13" "$WAVE14" "$WAVE15"
 case "$CONSOLE" in series-s|series-x) ;; *) fail 'La console deve essere series-s o series-x.' ;; esac
 case "$RESOLUTION" in 1920x1080|2560x1440|3840x2160) ;; *) fail 'La risoluzione deve essere 1920x1080, 2560x1440 o 3840x2160.' ;; esac
 if [ "$MACOS_PERF" -eq 1 ]; then
@@ -120,6 +122,7 @@ FAST_SERVER=${FAST_SERVER:-$SAVED_FAST_SERVER}
 if [ "$SAVED_BACKEND_REQUIREMENT" = require-gptk4 ]; then REQUIRE_GPTK4=1; fi
 validate_inputs
 read_runtime
+if [ "$WAVE14" -eq 1 ]; then read_wave14_build "$WAVE15" "$ROOT"; fi
 validate_fastwine
 select_d3dmetal "$REQUIRE_GPTK4"
 D3DM_IS_3=0
@@ -167,7 +170,9 @@ else
     printf 'Graphics V5 | bottle %s | D3DMetal %s | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$BACKEND_LABEL" "$BUDGET"
 fi
 if [ "$WAVE13" -eq 1 ]; then printf 'Wave 13 correctness candidate (isolated runtime)\n'; fi
-if [ "$WAVE14" -eq 1 ]; then
+if [ "$WAVE15" -eq 1 ]; then
+    printf 'Wave 15.1 (profilo esistente Wave 14)\n'
+elif [ "$WAVE14" -eq 1 ]; then
     printf 'Wave 14.1 (runtime isolato)\n'
 fi
 if [ "$CHECK" -eq 1 ]; then
@@ -274,8 +279,10 @@ else
 fi
 {
     if [ "$WAVE14" -eq 1 ]; then
-        printf 'launch: Wave 14.1 catalog=%s warm-used=%s fast-fence=%s alias-textures=%s adaptive-texture=%s skip-exhausted=%s\n' \
-            "$PIPELINE_BOOK" "$WARM_USED" "$OPT_FAST_FENCE" "$OPT_ALIAS_TEXTURES" "$OPT_ADAPTIVE_TEXTURE" "$OPT_SKIP_EXHAUSTED"
+        EDITION=14.1
+        [ "$WAVE15" -eq 0 ] || EDITION=15.1
+        printf 'launch: Wave %s catalog=%s warm-used=%s fast-fence=%s alias-textures=%s adaptive-texture=%s skip-exhausted=%s\n' \
+            "$EDITION" "$PIPELINE_BOOK" "$WARM_USED" "$OPT_FAST_FENCE" "$OPT_ALIAS_TEXTURES" "$OPT_ADAPTIVE_TEXTURE" "$OPT_SKIP_EXHAUSTED"
     fi
     printf 'launch: D3DMetal %s, source %s, compatibility profile %s\n' "${D3DM_VER:-unknown}" "$D3DM_SOURCE" \
         "$([ "$D3DM_IS_3" -eq 1 ] && echo on || echo off)"

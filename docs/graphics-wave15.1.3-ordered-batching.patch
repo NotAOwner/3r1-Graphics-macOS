@@ -1,0 +1,201 @@
+diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
+--- a/crates/victory-gpu/src/host.rs
++++ b/crates/victory-gpu/src/host.rs
+@@ -3990,6 +3990,7 @@
+ pub(crate) mod aside;
+ pub(crate) mod awake;
+ mod card_steps;
++mod ordered_batches;
+ pub(crate) mod indirects;
+ #[cfg(feature = "diagnostics")]
+ mod panel;
+@@ -6104,11 +6105,6 @@
+                 static ON: OnceLock<bool> = OnceLock::new();
+                 *ON.get_or_init(|| std::env::var_os("VICTORY_JOIN_EXEC").is_none_or(|v| v != "0"))
+             };
+-            let cuts: Vec<usize> = if join_exec {
+-                Vec::new()
+-            } else {
+-                parts.iter().filter_map(|&n| firsts.get(n).copied()).collect()
+-            };
+             let prof_on = crate::gpu_profile::enabled();
+             let prof_sync = prof_on && crate::gpu_profile::is_list_sync_frame(prof_frame);
+             let prof_split = prof_on && !prof_sync && crate::gpu_profile::should_split_lists(prof_frame);
+@@ -6233,17 +6229,14 @@
+                         );
+                     }
+                 } else {
+-                    let mut from = 0;
+-                    for to in cuts.into_iter().chain([lists.len()]) {
+-                        if from < to {
+-                            #[cfg(feature = "diagnostics")]
+-                            let bracket = crate::timeline::metal::start();
+-                            self.queue.ExecuteCommandLists(&lists[from..to]);
+-                            #[cfg(feature = "diagnostics")]
+-                            crate::timeline::metal::submitted(bracket, *submitted, &lists[from..to]);
+-                            from = to;
+-                        }
+-                    }
++                    let parts = if join_exec { &[] } else { parts.as_slice() };
++                    ordered_batches::for_each(&lists, &firsts, parts, |group| {
++                        #[cfg(feature = "diagnostics")]
++                        let bracket = crate::timeline::metal::start();
++                        self.queue.ExecuteCommandLists(group);
++                        #[cfg(feature = "diagnostics")]
++                        crate::timeline::metal::submitted(bracket, *submitted, group);
++                    });
+                     if prof_on {
+                         crate::gpu_profile::note_async_submit();
+                         if crate::gpu_profile::should_sample(prof_frame) {
+diff --git a/crates/victory-gpu/src/host/ordered_batches.rs b/crates/victory-gpu/src/host/ordered_batches.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/victory-gpu/src/host/ordered_batches.rs
+@@ -0,0 +1,147 @@
++/// Visits the exact slices previously submitted by ExecuteCommandLists.
++/// A cut refers to a title list in `firsts`, before its optional prelude.
++/// Each group borrows the original lists, including their barriers, in order.
++pub(super) fn for_each<T>(
++    lists: &[T],
++    firsts: &[usize],
++    parts: &[usize],
++    mut submit: impl FnMut(&[T]),
++) {
++    let mut from = 0;
++    for to in parts.iter().filter_map(|&part| firsts.get(part).copied()).chain([lists.len()]) {
++        if from < to {
++            submit(&lists[from..to]);
++            from = to;
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::{hint::black_box, time::Instant};
++
++    fn reference<T>(
++        lists: &[T],
++        firsts: &[usize],
++        parts: &[usize],
++        mut submit: impl FnMut(&[T]),
++    ) {
++        let cuts: Vec<usize> = parts.iter().filter_map(|&part| firsts.get(part).copied()).collect();
++        let mut from = 0;
++        for to in cuts.into_iter().chain([lists.len()]) {
++            if from < to {
++                submit(&lists[from..to]);
++                from = to;
++            }
++        }
++    }
++
++    #[derive(Copy, Clone, Debug, Eq, PartialEq)]
++    enum Event {
++        Write,
++        Barrier,
++        Read,
++        CopyBack,
++        Signal,
++        Execute(u8, usize),
++    }
++
++    fn trace(batches: impl FnOnce(&mut dyn FnMut(&[Event]))) -> Vec<Event> {
++        use Event::*;
++        let mut events = Vec::new();
++        let mut batch = 0;
++        let mut visible = false;
++        batches(&mut |lists| {
++            events.push(Execute(batch, lists.len()));
++            for event in lists {
++                match event {
++                    Write => visible = false,
++                    Barrier => visible = true,
++                    Read | CopyBack => assert!(visible, "resource read before the barrier"),
++                    _ => unreachable!(),
++                }
++                events.push(*event);
++            }
++            batch += 1;
++        });
++        events.push(Signal);
++        events
++    }
++
++    #[test]
++    fn exact_execute_boundaries_order_and_signal() {
++        use Event::*;
++        let lists = [Write, Barrier, Read, Write, Barrier, CopyBack];
++        let firsts = [0, 3];
++        let parts = [0, 1, 1, 12];
++        assert_eq!(
++            trace(|execute| for_each(&lists, &firsts, &parts, execute)),
++            [Execute(0, 3), Write, Barrier, Read, Execute(1, 3), Write, Barrier, CopyBack, Signal]
++        );
++        assert_eq!(
++            trace(|execute| for_each(&lists, &firsts, &[], execute)),
++            trace(|execute| reference(&lists, &firsts, &[], execute)),
++        );
++        assert_eq!(trace(|execute| for_each(&[], &[], &[], execute)), [Signal]);
++    }
++
++    #[test]
++    fn generated_runs_match_reference_batches() {
++        let mut seed = 7549u32;
++        let mut next = || {
++            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
++            (seed >> 16) as usize
++        };
++        for _ in 0..1024 {
++            let count = next() % 192;
++            let mut firsts = Vec::with_capacity(count);
++            let mut end = next() % 3;
++            for _ in 0..count {
++                firsts.push(end);
++                end += 1 + next() % 2;
++            }
++            let mut parts: Vec<_> = (0..next() % 24).map(|_| next() % (count + 1)).collect();
++            parts.sort_unstable();
++            let lists: Vec<_> = (0..end + next() % 3).collect();
++            let mut expected = Vec::new();
++            let mut actual = Vec::new();
++            reference(&lists, &firsts, &parts, |group| expected.push(group.to_vec()));
++            for_each(&lists, &firsts, &parts, |group| actual.push(group.to_vec()));
++            assert_eq!(expected, actual);
++        }
++    }
++
++    #[test]
++    #[ignore = "explicit CPU microbenchmark"]
++    fn benchmark_batch_boundaries() {
++        const SAMPLES: usize = 3001;
++        let lists: Vec<_> = (0..257usize).collect();
++        let firsts: Vec<_> = (0..128).map(|i| 2 * i + 1).collect();
++        let cuts: Vec<_> = (0..128).step_by(2).collect();
++        for (scenario, parts) in [("joined", &[][..]), ("64 cuts", cuts.as_slice())] {
++            let mut samples = [Vec::with_capacity(SAMPLES), Vec::with_capacity(SAMPLES)];
++            let operations: [&dyn Fn(); 2] = [
++                &|| reference(black_box(&lists), black_box(&firsts), black_box(parts), |group| { black_box(group); }),
++                &|| for_each(black_box(&lists), black_box(&firsts), black_box(parts), |group| { black_box(group); }),
++            ];
++            for round in 0..=SAMPLES {
++                for index in [round % 2, 1 - (round % 2)] {
++                    let start = Instant::now();
++                    operations[index]();
++                    if round > 0 {
++                        samples[index].push(start.elapsed().as_nanos());
++                    }
++                }
++            }
++            for (variant, mut values) in ["wave14", "wave15"].into_iter().zip(samples) {
++                let elapsed: u128 = values.iter().sum();
++                values.sort_unstable();
++                let median = values[SAMPLES / 2];
++                let p95 = values[(SAMPLES * 95).div_ceil(100) - 1];
++                let per_second = SAMPLES as f64 * 1e9 / elapsed as f64;
++                println!("{scenario} {variant}: median_ns={median} p95_ns={p95} plans/s={per_second:.0}");
++            }
++        }
++    }
++}

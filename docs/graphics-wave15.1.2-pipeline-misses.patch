@@ -1,0 +1,482 @@
+diff --git a/crates/victory-gpu/src/pipeline.rs b/crates/victory-gpu/src/pipeline.rs
+--- a/crates/victory-gpu/src/pipeline.rs
++++ b/crates/victory-gpu/src/pipeline.rs
+@@ -1071,6 +1071,8 @@
+ mod library;
+ #[cfg(windows)]
+ mod make;
++#[cfg(any(windows, test))]
++mod status;
+ 
+ /// Lets the pipeline library's mapped file go from memory when no pipeline
+ /// has loaded for a while (`library::trim`); called by the host's sweep.
+diff --git a/crates/victory-gpu/src/pipeline/host.rs b/crates/victory-gpu/src/pipeline/host.rs
+--- a/crates/victory-gpu/src/pipeline/host.rs
++++ b/crates/victory-gpu/src/pipeline/host.rs
+@@ -14,6 +14,7 @@
+ use windows::Win32::Graphics::Dxgi::Common::*;
+ use windows::core::PCSTR;
+ 
++use super::status::Failure;
+ use super::{Shader, Translated};
+ use crate::host::host;
+ 
+@@ -431,20 +432,37 @@
+ }
+ 
+ /// Logs a pipeline that gets no host pipeline, once per reason.
+-fn refuse(reason: &'static str, shaders: &[Arc<Shader>]) -> Option<HostPipeline> {
++fn refuse(failure: Failure, shaders: &[Arc<Shader>]) -> Result<HostPipeline, Failure> {
++    let reason = match failure {
++        Failure::Permanent(reason) | Failure::Incompatible(reason) | Failure::HostUnavailable(reason) => reason,
++    };
+     static SEEN: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
+     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+     if !seen.contains(&reason) {
+         seen.push(reason);
+         tracing::warn!(?shaders, "no host pipeline: {reason} (logged once)");
+     }
+-    None
++    Err(failure)
++}
++
++fn host_failure(error: &windows::core::Error, reason: &'static str) -> Failure {
++    use windows::Win32::Foundation::E_OUTOFMEMORY;
++    use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET};
++    match error.code() {
++        E_OUTOFMEMORY | DXGI_ERROR_DEVICE_REMOVED | DXGI_ERROR_DEVICE_RESET | DXGI_ERROR_DEVICE_HUNG => {
++            Failure::HostUnavailable(reason)
++        }
++        _ => Failure::Permanent(reason),
++    }
+ }
+ 
+ impl HostPipeline {
+     /// A host pipeline for vertex and pixel shaders with the graphics
+     /// state `g`, or for one compute shader.
+-    pub(crate) fn new(shaders: &[Arc<Shader>], g: Option<&GraphicsState>) -> Option<HostPipeline> {
++    pub(super) fn new(
++        shaders: &[Arc<Shader>],
++        g: Option<&GraphicsState>,
++    ) -> Result<HostPipeline, Failure> {
+         // For the report when the host device is removed: what this thread
+         // has in the library from here on.
+         super::library::label(format!("{shaders:?}"));
+@@ -459,7 +477,7 @@
+                 .any(|s| !matches!(s.stage, "vertex" | "pixel" | "mesh"))
+         {
+             return refuse(
+-                "only vertex, mesh, pixel and compute stages are translated",
++                Failure::Incompatible("only vertex, mesh, pixel and compute stages are translated"),
+                 shaders,
+             );
+         }
+@@ -470,19 +488,19 @@
+             let first = match (mesh, find("vertex")) {
+                 (Some(ms), _) => (ms, D3D12_SHADER_VISIBILITY_MESH),
+                 (None, Some(vs)) => (vs, D3D12_SHADER_VISIBILITY_VERTEX),
+-                (None, None) => return refuse("no vertex or mesh shader", shaders),
++                (None, None) => return refuse(Failure::Permanent("no vertex or mesh shader"), shaders),
+             };
+             let mut stages = vec![first];
+             stages.extend(find("pixel").map(|ps| (ps, D3D12_SHADER_VISIBILITY_PIXEL)));
+             stages
+         };
+-        if mesh.is_some() && !host()?.mesh_shaders() {
+-            return refuse("the host GPU has no mesh shaders (or no shader model 6.6)", shaders);
++        if mesh.is_some() && !host().ok_or(Failure::HostUnavailable("host device unavailable"))?.mesh_shaders() {
++            return refuse(Failure::Incompatible("the host GPU has no mesh shaders (or no shader model 6.6)"), shaders);
+         }
+         for (s, _) in &stages {
+-            s.translated()?;
+-        }
+-        let host = host()?;
++            s.translated().ok_or(Failure::Permanent("shader translation failed"))?;
++        }
++        let host = host().ok_or(Failure::HostUnavailable("host device unavailable"))?;
+ 
+         let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS19::default();
+         // SAFETY: the feature query writes the structure of the given size.
+@@ -505,7 +523,7 @@
+         let mut samplers = Vec::new();
+         let mut bound = Vec::new();
+         for &(shader, visibility) in &stages {
+-            let t = &shader.translated()?.host;
++            let t = &shader.translated().ok_or(Failure::Permanent("shader translation failed"))?.host;
+             let mut stage = Stage {
+                 shader: shader.clone(),
+                 user_data: None,
+@@ -574,7 +592,7 @@
+                                 | D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE,
+                             OffsetInDescriptorsFromTableStart: 0,
+                         }));
+-                        let range: *const D3D12_DESCRIPTOR_RANGE1 = &**ranges.last()?;
++                        let range: *const D3D12_DESCRIPTOR_RANGE1 = &**ranges.last().ok_or(Failure::Permanent("missing root descriptor range"))?;
+                         out.push((slot, params.len() as u32));
+                         params.push(D3D12_ROOT_PARAMETER1 {
+                             ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+@@ -625,7 +643,7 @@
+             Ok(root) => root,
+             Err(e) => {
+                 tracing::warn!(error = %e, ?shaders, "host root signature refused");
+-                return None;
++                return Err(host_failure(&e, "host root signature refused"));
+             }
+         };
+         let code = |i: usize| {
+@@ -645,10 +663,10 @@
+             if let Some(need) = crate::mac::wave_lanes(&bytes)
+                 && need > crate::mac::host_max_wave()
+             {
+-                return refuse("the compute program needs wider waves than the host GPU runs", shaders);
++                return refuse(Failure::Incompatible("the compute program needs wider waves than the host GPU runs"), shaders);
+             }
+             if crate::mac::refuses_compute_doubles(&host.device, &bytes) {
+-                return refuse("the host GPU does not support double-precision compute shaders", shaders);
++                return refuse(Failure::Incompatible("the host GPU does not support double-precision compute shaders"), shaders);
+             }
+             let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                 // SAFETY: a borrowed pointer the description never releases.
+@@ -669,12 +687,12 @@
+                 Err(e) => {
+                     tracing::warn!(error = %e, ?shaders, "host pipeline refused");
+                     host.log_messages();
+-                    return None;
++                    return Err(host_failure(&e, "host pipeline refused"));
+                 }
+             };
+             tracing::info!(?shaders, "host pipeline");
+             crate::host::name(&pso, || format!("{shaders:?}"));
+-            return Some(HostPipeline {
++            return Ok(HostPipeline {
+                 compute: true,
+                 mesh: false,
+                 pso,
+@@ -690,7 +708,7 @@
+             });
+         }
+         let Some(g) = g else {
+-            return refuse("graphics state not kept (plain description)", shaders);
++            return refuse(Failure::Permanent("graphics state not kept (plain description)"), shaders);
+         };
+         let depth_bounds = if g.depth_bounds {
+             if host.depth_bounds() {
+@@ -735,9 +753,10 @@
+             && host_topology == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE
+             && crate::mac::vertex_deltas();
+         if !(mesh.is_some() && crate::mac::primitive_varyings()) && !try_vertex_deltas && per_vertex_refused() {
+-            return refuse("the pixel program reads per-vertex values (D3DMetal makes a no-op pipeline)", shaders);
++            return refuse(Failure::Incompatible("the pixel program reads per-vertex values (D3DMetal makes a no-op pipeline)"), shaders);
+         }
+         if let Some(ms) = mesh {
++            let translated_mesh = ms.translated().ok_or(Failure::Permanent("shader translation failed"))?;
+             // "triangles": the stream names its topology since it did not
+             // load from the library without one (see `mesh_pipeline`); a
+             // new name keeps such entries, stored before, from being
+@@ -769,7 +788,7 @@
+                         .is_some_and(|n| n > victory_shader::emit::MESH_OUTPUT_LIMIT)
+             };
+             let pruned = if crate::mac::link_mesh_outputs()
+-                && mesh_bytes_of(&ms.translated()?.host.dxil)
++                && mesh_bytes_of(&translated_mesh.host.dxil)
+                     .is_some_and(|n| n > victory_shader::emit::MESH_OUTPUT_LIMIT)
+             {
+                 let ps_arg = find("pixel").and_then(|ps| {
+@@ -780,7 +799,7 @@
+                     Ok(pair) => {
+                         tracing::info!(
+                             ?shaders,
+-                            before = ?mesh_bytes_of(&ms.translated()?.host.dxil),
++                            before = ?mesh_bytes_of(&translated_mesh.host.dxil),
+                             after = ?mesh_bytes_of(&pair.0.dxil),
+                             "linked mesh outputs pruned to fit 32 KiB"
+                         );
+@@ -797,14 +816,14 @@
+             let base_ms_host = pruned
+                 .as_ref()
+                 .map(|(m, _)| m)
+-                .unwrap_or(&ms.translated()?.host);
++                .unwrap_or(&translated_mesh.host);
+             let linked = if crate::mac::primitive_varyings()
+                 && let Some(ps) = find("pixel")
+             {
+                 let base_ps_host = pruned
+                     .as_ref()
+                     .and_then(|(_, p)| p.as_ref())
+-                    .unwrap_or(&ps.translated()?.host);
++                    .unwrap_or(&ps.translated().ok_or(Failure::Permanent("shader translation failed"))?.host);
+                 let mesh = (ms.container.as_slice(), base_ms_host);
+                 let pixel = (ps.container.as_slice(), base_ps_host);
+                 match victory_shader::emit::link_mesh_primitive_varyings(mesh, pixel) {
+@@ -854,9 +873,9 @@
+                 let base_ps_host = pruned
+                     .as_ref()
+                     .and_then(|(_, p)| p.as_ref())
+-                    .unwrap_or(&ps.translated()?.host);
++                    .unwrap_or(&ps.translated().ok_or(Failure::Permanent("shader translation failed"))?.host);
+                 match victory_shader::emit::translate_linked_mesh_center(
+-                    (&ms.container, &ms.translated()?.host),
++                    (&ms.container, &translated_mesh.host),
+                     (&ps.container, base_ps_host),
+                 ) {
+                     Ok((ms_c, ps_c)) => {
+@@ -922,7 +941,7 @@
+                 let base_ps_host = pruned
+                     .as_ref()
+                     .and_then(|(_, p)| p.as_ref())
+-                    .unwrap_or(&ps.translated()?.host);
++                    .unwrap_or(&ps.translated().ok_or(Failure::Permanent("shader translation failed"))?.host);
+ 
+                 match victory_shader::emit::compact_linked_mesh_ordinary(
+                     (&ms.container, base_ms_host),
+@@ -977,7 +996,7 @@
+                 .or(center_pso)
+                 .or(ordinary_compact_pso);
+             if !used_linked && per_vertex_refused() {
+-                return refuse("the pixel program reads per-vertex values (D3DMetal makes a no-op pipeline)", shaders);
++                return refuse(Failure::Incompatible("the pixel program reads per-vertex values (D3DMetal makes a no-op pipeline)"), shaders);
+             }
+             if !used_linked
+                 && !ordinary_recovered
+@@ -990,7 +1009,7 @@
+                     bytes,
+                     "mesh outputs over Metal's 32 KiB after linking: pipeline refused (VICTORY_MESH_OVER_LIMIT=1 allows)"
+                 );
+-                return refuse("the mesh shader's outputs exceed Metal's 32 KiB limit", shaders);
++                return refuse(Failure::Incompatible("the mesh shader's outputs exceed Metal's 32 KiB limit"), shaders);
+             }
+             let ordinary_ms = pruned.as_ref().map_or_else(|| code(0), |(m, _)| shader_code(&m.dxil));
+             let ordinary_ps = pruned
+@@ -1003,13 +1022,13 @@
+                 Err(e) => {
+                     tracing::warn!(error = %e, ?shaders, "host mesh pipeline refused");
+                     host.log_messages();
+-                    return None;
++                    return Err(host_failure(&e, "host mesh pipeline refused"));
+                 }
+             };
+             tracing::info!(?shaders, primitive_varyings = used_linked, "host mesh pipeline");
+             crate::host::name(&pso, || format!("{shaders:?}"));
+             let bake_tables = crate::draw::compute_bake_tables(&bound);
+-            return Some(HostPipeline {
++            return Ok(HostPipeline {
+                 compute: false,
+                 mesh: true,
+                 pso,
+@@ -1032,7 +1051,7 @@
+         let mut rect_gs = None;
+         if g.topology.0 == RECTANGLES {
+             let ps = stages.get(1).and_then(|(s, _)| s.translated());
+-            let vs = &stages[0].0.translated()?.host.dxil;
++            let vs = &stages[0].0.translated().ok_or(Failure::Permanent("shader translation failed"))?.host.dxil;
+             match victory_shader::emit::rect_list_gs(vs, ps.map(|t| &t.host.dxil[..])) {
+                 Ok(gs) => rect_gs = Some(gs),
+                 Err(e) => tracing::warn!(error = %e, ?shaders, "no rectangle geometry stage"),
+@@ -1071,7 +1090,7 @@
+                 }
+                 None => {
+                     return refuse(
+-                        "the pixel program reads per-vertex values (D3DMetal makes a no-op pipeline)",
++                        Failure::Incompatible("the pixel program reads per-vertex values (D3DMetal makes a no-op pipeline)"),
+                         shaders,
+                     );
+                 }
+@@ -1160,7 +1179,7 @@
+             Err(e) => {
+                 tracing::warn!(error = %e, ?shaders, deltas = delta_gs.is_some(), "host pipeline refused");
+                 host.log_messages();
+-                return None;
++                return Err(host_failure(&e, "host pipeline refused"));
+             }
+         };
+         tracing::info!(?shaders, deltas = delta_gs.is_some(), "host pipeline");
+@@ -1176,7 +1195,7 @@
+             "host graphics state"
+         );
+         let bake_tables = crate::draw::compute_bake_tables(&bound);
+-        Some(HostPipeline {
++        Ok(HostPipeline {
+             compute: false,
+             mesh: false,
+             pso,
+diff --git a/crates/victory-gpu/src/pipeline/make.rs b/crates/victory-gpu/src/pipeline/make.rs
+--- a/crates/victory-gpu/src/pipeline/make.rs
++++ b/crates/victory-gpu/src/pipeline/make.rs
+@@ -28,6 +28,7 @@
+ 
+ use super::Shader;
+ use super::host::{GraphicsState, HostPipeline};
++use super::status::Failure;
+ 
+ /// What a host pipeline is made from, and the host pipeline once made.
+ pub(crate) struct Pending {
+@@ -41,7 +42,7 @@
+     /// Missed its first-frame non-screen wait budget (or known slow): skip waiting
+     /// on subsequent frames until [`Self::made`] is populated.
+     timed_out: AtomicBool,
+-    made: OnceLock<Option<HostPipeline>>,
++    made: OnceLock<Result<HostPipeline, Failure>>,
+     /// What identifies it across runs (shader containers and state), and
+     /// whether a draw or dispatch has requested it yet.
+     key: String,
+@@ -100,27 +101,11 @@
+     }
+ }
+ 
+-/// Why a pipeline has no host pipeline (diagnostics): its shaders that do
+-/// not translate, else "refused" or "being made"; `None` if it has one.
++/// Why a draw or dispatch had no host pipeline.
+ #[cfg(feature = "diagnostics")]
+ pub(crate) fn missing(p: &Pending) -> Option<String> {
+-    match p.made.get() {
+-        Some(Some(_)) => None,
+-        None => Some("being made".into()),
+-        Some(None) => {
+-            let failed: Vec<String> = p
+-                .shaders
+-                .iter()
+-                .filter(|s| matches!(s.translated.get(), Some(None)))
+-                .map(|s| format!("{} {}", s.stage, s.hash))
+-                .collect();
+-            Some(if failed.is_empty() {
+-                format!("refused {:?}", p.shaders)
+-            } else {
+-                failed.join(" + ")
+-            })
+-        }
+-    }
++    let (kind, why) = super::status::missing(p.made.get())?;
++    Some(format!("{kind}: {why}"))
+ }
+ 
+ /// The hashes of the shaders `p` is made of.
+@@ -187,14 +172,14 @@
+         start(p, REQUESTED);
+         wait(p, crate::frame::current());
+     }
+-    p.made.get()?.as_ref()
++    p.made.get()?.as_ref().ok()
+ }
+ 
+ /// Makes `p` on this thread if it is not made yet (waiting for a worker
+ /// that is making it); whether it has a host pipeline.
+ pub(crate) fn now(p: &Arc<Pending>) -> bool {
+     p.make();
+-    p.made.get().is_some_and(|made| made.is_some())
++    p.made.get().is_some_and(Result::is_ok)
+ }
+ 
+ /// At the title's creation of a pipeline: starts it at once if an earlier
+@@ -701,7 +686,7 @@
+         while p.made.get().is_none() && started.elapsed() < Duration::from_secs(10) {
+             std::thread::yield_now();
+         }
+-        assert!(matches!(p.made.get(), Some(None)));
++        assert!(matches!(p.made.get(), Some(Err(Failure::Permanent("no vertex or mesh shader")))));
+     }
+ 
+     #[test]
+diff --git a/crates/victory-gpu/src/pipeline/known.rs b/crates/victory-gpu/src/pipeline/known.rs
+--- a/crates/victory-gpu/src/pipeline/known.rs
++++ b/crates/victory-gpu/src/pipeline/known.rs
+@@ -241,7 +241,7 @@
+         each(*n, None);
+         let began = std::time::Instant::now();
+         let made = parse(entry, &mut read)
+-            .and_then(|(shaders, g)| HostPipeline::new(&shaders, g.as_deref()))
++            .and_then(|(shaders, g)| HostPipeline::new(&shaders, g.as_deref()).ok())
+             .is_some();
+         each(*n, Some((began.elapsed().as_secs_f64() * 1e3, made)));
+     }
+diff --git a/crates/victory-gpu/src/pipeline/library.rs b/crates/victory-gpu/src/pipeline/library.rs
+--- a/crates/victory-gpu/src/pipeline/library.rs
++++ b/crates/victory-gpu/src/pipeline/library.rs
+@@ -495,7 +495,10 @@
+                     saving: RwLock::new(()),
+                 });
+             }
+-            Err(e) => tracing::info!(error = %e, "host pipeline library rejected; starting an empty one"),
++            Err(e) => match super::status::cache_rejection(e.code().0, true) {
++                Some(reason) => tracing::info!(reason, error = %e, "cache-invalidated: host pipeline library rejected"),
++                None => tracing::info!(error = %e, "host pipeline library rejected; starting an empty one"),
++            },
+         }
+     } else {
+         tracing::info!("no host pipeline library yet; starting an empty one");
+@@ -554,7 +557,12 @@
+             });
+             return Ok(pso);
+         }
+-        Err(e) => e,
++        Err(e) => {
++            if let Some(reason) = super::status::cache_rejection(e.code().0, false) {
++                tracing::info!(reason, error = %e, "cache-invalidated: host pipeline entry rejected");
++            }
++            e
++        }
+     };
+     // Compiled outside any lock: compiles take up to seconds.
+     let pso = {
+diff --git a/crates/victory-gpu/src/pipeline/status.rs b/crates/victory-gpu/src/pipeline/status.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/victory-gpu/src/pipeline/status.rs
+@@ -0,0 +1,58 @@
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub(super) enum Failure {
++    Permanent(&'static str),
++    Incompatible(&'static str),
++    HostUnavailable(&'static str),
++}
++
++#[cfg(any(feature = "diagnostics", test))]
++pub(super) fn missing<T>(state: Option<&Result<T, Failure>>) -> Option<(&'static str, &'static str)> {
++    match state {
++        None => Some(("compile-pending", "host pipeline is queued or being made")),
++        Some(Ok(_)) => None,
++        Some(Err(Failure::Permanent(reason))) => Some(("permanent-error", reason)),
++        Some(Err(Failure::Incompatible(reason))) => Some(("incompatible", reason)),
++        Some(Err(Failure::HostUnavailable(reason))) => Some(("host-unavailable", reason)),
++    }
++}
++
++// Documented by CreatePipelineLibrary and D3D12_CACHED_PIPELINE_STATE.
++const ADAPTER_NOT_FOUND: u32 = 0x887e0001;
++const DRIVER_VERSION_MISMATCH: u32 = 0x887e0002;
++const INVALID_ARGUMENT: u32 = 0x80070057;
++
++pub(super) fn cache_rejection(code: i32, opening_library: bool) -> Option<&'static str> {
++    match code as u32 {
++        ADAPTER_NOT_FOUND => Some("adapter mismatch"),
++        DRIVER_VERSION_MISMATCH => Some("driver version mismatch"),
++        INVALID_ARGUMENT if opening_library => Some("unrecognized pipeline library"),
++        _ => None,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn completed_failure_is_distinct_from_pending_and_success() {
++        assert_eq!(missing::<()>(None).unwrap().0, "compile-pending");
++        assert_eq!(missing(Some(&Ok(()))), None);
++        for (error, reason) in [
++            (Failure::Permanent("translation"), "permanent-error"),
++            (Failure::Incompatible("mesh"), "incompatible"),
++            (Failure::HostUnavailable("device"), "host-unavailable"),
++        ] {
++            assert_eq!(missing::<()>(Some(&Err(error))).unwrap().0, reason);
++        }
++    }
++
++    #[test]
++    fn cold_entry_does_not_invalidate_the_library() {
++        assert_eq!(cache_rejection(INVALID_ARGUMENT as i32, false), None);
++        assert_eq!(cache_rejection(INVALID_ARGUMENT as i32, true), Some("unrecognized pipeline library"));
++        assert_eq!(cache_rejection(ADAPTER_NOT_FOUND as i32, false), Some("adapter mismatch"));
++        assert_eq!(cache_rejection(DRIVER_VERSION_MISMATCH as i32, true), Some("driver version mismatch"));
++        assert_eq!(cache_rejection(0x80004005_u32 as i32, true), None);
++    }
++}

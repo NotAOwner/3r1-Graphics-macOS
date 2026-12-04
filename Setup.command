@@ -7,11 +7,12 @@ source "$ROOT/scripts/graphics-v5-common.sh"
 usage() {
     cat <<'USAGE'
 Uso: ./Setup.command --game-dir "/percorso/gioco" --dxc-dir "/percorso/DXC/bin/x64" [--bottle GraphicsV5] [--fast-server /percorso/wineserver]
-     ./Setup.command [--source-repo "/checkout/VIctory"] [--offline] [--macos-perf | --wave13 | --wave14] [--require-gptk4]
+     ./Setup.command [--source-repo "/checkout/VIctory"] [--offline] [--macos-perf | --wave13 | --wave14 | --wave15] [--require-gptk4]
 Senza i percorsi, il setup li chiede nel Terminale. --offline richiede sorgente locale e dipendenze Cargo già in cache.
 --macos-perf applica anche le patch opzionali Rosetta wide-stores e ottimizzazioni CPU/UMA Apple Silicon.
 --wave13 crea un runtime sperimentale separato con le correzioni di sincronizzazione.
 --wave14 crea un profilo separato con gli aggiornamenti fino a Wave 14.1.
+--wave15 usa gli stessi percorsi di Wave 14.1 e compila con le patch Wave 15.1 se bin/ è assente.
 --require-gptk4 verifica D3DMetal 4 prima di compilare o salvare la configurazione.
 USAGE
 }
@@ -25,6 +26,7 @@ OFFLINE=()
 MACOS_PERF=0
 WAVE13=0
 WAVE14=0
+WAVE15=0
 REQUIRE_GPTK4=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -39,6 +41,7 @@ while [ "$#" -gt 0 ]; do
             esac
             shift 2 ;;
         --offline) OFFLINE=(--offline); shift ;;
+        --wave15) MACOS_PERF=1; WAVE14=1; WAVE15=1; shift ;;
         --wave14) MACOS_PERF=1; WAVE14=1; shift ;;
         --wave13) MACOS_PERF=1; WAVE13=1; shift ;;
         --macos-perf) MACOS_PERF=1; shift ;;
@@ -48,9 +51,9 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 if [ "$WAVE13" -eq 1 ] && [ "$WAVE14" -eq 1 ]; then
-    fail 'Scegli un solo profilo tra --wave13 e --wave14.'
+    fail 'Scegli --wave13 oppure un profilo --wave14/--wave15.'
 fi
-select_runtime_profile "$MACOS_PERF" "$WAVE13" "$WAVE14"
+select_runtime_profile "$MACOS_PERF" "$WAVE13" "$WAVE14" "$WAVE15"
 if [ -z "$GAME_DIR" ]; then
     [ -t 0 ] || fail 'Indica --game-dir.'
     read -r -p 'Percorso assoluto della cartella del gioco: ' GAME_DIR
@@ -117,6 +120,7 @@ else
     [ ! -e "$build/bin" ] || fail "Installazione concorrente rilevata."
     read_runtime
 fi
+if [ "$WAVE14" -eq 1 ]; then read_wave14_build "$WAVE15" "$ROOT"; fi
 
 settings=$(mktemp "$STATE/settings.XXXXXXXX")
 {
@@ -124,7 +128,9 @@ settings=$(mktemp "$STATE/settings.XXXXXXXX")
     if [ "$REQUIRE_GPTK4" -eq 1 ]; then printf 'require-gptk4\n'; fi
 } > "$settings"
 /bin/mv -f "$settings" "$STATE/settings"
-if [ "$WAVE14" -eq 1 ]; then
+if [ "$WAVE15" -eq 1 ]; then
+    printf 'Graphics V5 Wave 15.1 pronto. Esegui bash Play.command --wave15 --check.\n'
+elif [ "$WAVE14" -eq 1 ]; then
     printf 'Graphics V5 Wave 14 pronto. Esegui bash Play.command --wave14 --check.\n'
 elif [ "$WAVE13" -eq 1 ]; then
     printf 'Graphics V5 Wave 13 pronto. Esegui bash Play.command --wave13 --check.\n'

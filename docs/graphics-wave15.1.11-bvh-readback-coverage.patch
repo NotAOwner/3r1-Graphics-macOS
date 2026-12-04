@@ -1,0 +1,132 @@
+diff --git a/crates/victory-gpu/src/memory.rs b/crates/victory-gpu/src/memory.rs
+--- a/crates/victory-gpu/src/memory.rs
++++ b/crates/victory-gpu/src/memory.rs
+@@ -722,23 +722,24 @@
+         }
+     }
+ 
+-    /// A small title buffer whose results come back, if its pages are
+-    /// windows of title memory itself (or a copy of the buffer's own).
+-    fn small(&mut self, list: &HostList, start: u64, len: u64) {
+-        let mut at = start;
+-        while at < start + len {
+-            let page = at / PAGE;
+-            let n = ((page + 1) * PAGE).min(start + len) - at;
+-            self.map(page);
+-            if let Some(k) = self.copy_of(page)
+-                && !self.pages.contains_key(&page)
+-            {
+-                self.copies[k].refresh(list, at, n);
+-                self.copies[k].gpu_writes(list, at, n);
+-                self.stats.back += 1;
+-            }
+-            at += n;
+-        }
++    /// Schedules the whole CPU-visible output or refuses the dispatch. An
++    /// arena page can hold GPU-only data and must not stand in for readback.
++    fn small(&mut self, list: &HostList, start: u64, len: u64) -> bool {
++        let slices = small_readback_slices(start, len, |page, at, end| {
++            if !self.map(page) || self.pages.contains_key(&page) {
++                return None;
++            }
++            let copy = self.copy_of(page)?;
++            let (base, size) = self.copies[copy].span();
++            (base <= at && base.checked_add(size)? >= end).then_some(copy)
++        });
++        let Some(slices) = slices else { return false };
++        for (copy, at, len) in slices {
++            self.copies[copy].refresh(list, at, len);
++            self.copies[copy].gpu_writes(list, at, len);
++            self.stats.back += 1;
++        }
++        true
+     }
+ 
+     /// Every copy is brought up to date when `list` is submitted, after what
+@@ -888,6 +889,25 @@
+     changed
+ }
+ 
++/// Resolves every part of a CPU-visible output before declaring any writes.
++fn small_readback_slices(
++    start: u64,
++    len: u64,
++    mut resolve: impl FnMut(u64, u64, u64) -> Option<usize>,
++) -> Option<Vec<(usize, u64, u64)>> {
++    let end = start.checked_add(len)?;
++    let mut at = start;
++    let mut slices = Vec::new();
++    while at < end {
++        let page = at / PAGE;
++        let next = (at - at % PAGE).saturating_add(PAGE).min(end);
++        let copy = resolve(page, at, next)?;
++        slices.push((copy, at, next - at));
++        at = next;
++    }
++    Some(slices)
++}
++
+ /// Keep write opening and buffer readback in different command-list
+ /// namespaces. Masking to 31 dword bits aliases addresses 8 GiB apart.
+ fn builder_write_key(address: u64, readback: bool) -> usize {
+@@ -993,14 +1013,21 @@
+             });
+             m.bring_up(list);
+         }
+-        if builds && written.contains(&at) && list.first_use(builder_write_key(at, false)) {
++        let write_key = builder_write_key(at, false);
++        if builds && written.contains(&at) && !list.used(write_key) {
+             if let Some((start, len)) = crate::shadow::in_buffer(at, 1)
+                 && len <= BACK
+                 && use_ == (Use::Builds { back: true })
+-                && list.first_use(builder_write_key(start, true))
+             {
+-                m.small(list, start, len);
+-            }
++                let readback_key = builder_write_key(start, true);
++                if !list.used(readback_key) {
++                    if !m.small(list, start, len) {
++                        return None;
++                    }
++                    list.first_use(readback_key);
++                }
++            }
++            list.first_use(write_key);
+             m.opens(at);
+             if !packed && crate::shadow::in_buffer(at, 1).is_none() {
+                 #[cfg(feature = "diagnostics")]
+@@ -1317,6 +1344,22 @@
+     use super::*;
+ 
+     #[test]
++    fn small_readback_requires_every_output_page() {
++        let start = 2 * PAGE - 4;
++        let mut visited = Vec::new();
++        let incomplete = small_readback_slices(start, 12, |page, _, _| {
++            visited.push(page);
++            (page == 1).then_some(7)
++        });
++        assert_eq!(visited, [1, 2]);
++        assert_eq!(incomplete, None);
++
++        let complete = small_readback_slices(start, 12, |page, _, _| Some(page as usize));
++        assert_eq!(complete, Some(vec![(1, start, 4), (2, 2 * PAGE, 8)]));
++        assert_eq!(small_readback_slices(u64::MAX - 2, 4, |_, _, _| Some(1)), None);
++    }
++
++    #[test]
+     fn small_buffer_readbacks_at_different_high_addresses_are_independent() {
+         let a = 0x1_0000_0040;
+         let b = a + (8 << 30);
+diff --git a/crates/victory-gpu/src/draw.rs b/crates/victory-gpu/src/draw.rs
+--- a/crates/victory-gpu/src/draw.rs
++++ b/crates/victory-gpu/src/draw.rs
+@@ -2042,7 +2042,7 @@
+                     crate::memory::Use::Reads
+                 };
+                 let Some(ready) = self.memory_ready(list, &t, compute, use_) else {
+-                    once!("a shader that reads title memory by address without a view heap to hold its views: the draw is dropped");
++                    once!("a shader's title-memory bindings could not be prepared: the operation is dropped");
+                     return false;
+                 };
+                 Some(ready)

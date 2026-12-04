@@ -1,0 +1,102 @@
+diff --git a/crates/victory-shader/src/emit/permlane_tests.rs b/crates/victory-shader/src/emit/permlane_tests.rs
+--- a/crates/victory-shader/src/emit/permlane_tests.rs
++++ b/crates/victory-shader/src/emit/permlane_tests.rs
+@@ -106,6 +106,7 @@
+         root_srvs: result.root_srvs,
+         root_uavs: result.root_uavs,
+         root_indexed_views: res.root_indexed_views,
++        half_views: Vec::new(),
+     };
+     match validator::Validator::load(validator::Validator::default_path().as_deref()) {
+         Ok(mut v) => {
+diff --git a/crates/victory-shader/src/emit/probe_tests.rs b/crates/victory-shader/src/emit/probe_tests.rs
+--- a/crates/victory-shader/src/emit/probe_tests.rs
++++ b/crates/victory-shader/src/emit/probe_tests.rs
+@@ -34,6 +34,7 @@
+             root_srvs: Vec::new(),
+             root_uavs: Vec::new(),
+             root_indexed_views: Vec::new(),
++            half_views: Vec::new(),
+         };
+         let (root, pso) = match host.compute_pipeline(&shader) {
+             Ok(made) => made,
+diff --git a/crates/victory-shader/src/emit/size_tests.rs b/crates/victory-shader/src/emit/size_tests.rs
+--- a/crates/victory-shader/src/emit/size_tests.rs
++++ b/crates/victory-shader/src/emit/size_tests.rs
+@@ -73,6 +73,7 @@
+         root_srvs: lowered.root_srvs,
+         root_uavs: lowered.root_uavs,
+         root_indexed_views: Vec::new(),
++        half_views: Vec::new(),
+     };
+     if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+         v.validate(&mut shader.dxil.clone())
+diff --git a/crates/victory-shader/src/emit/waterfall_tests.rs b/crates/victory-shader/src/emit/waterfall_tests.rs
+--- a/crates/victory-shader/src/emit/waterfall_tests.rs
++++ b/crates/victory-shader/src/emit/waterfall_tests.rs
+@@ -387,6 +387,7 @@
+             root_srvs: lowered.root_srvs,
+             root_uavs: lowered.root_uavs,
+             root_indexed_views: Vec::new(),
++            half_views: Vec::new(),
+         };
+         if let Ok(mut v) =
+             validator::Validator::load(validator::Validator::default_path().as_deref())
+diff --git a/crates/victory-shader/src/emit/wave64_tests.rs b/crates/victory-shader/src/emit/wave64_tests.rs
+--- a/crates/victory-shader/src/emit/wave64_tests.rs
++++ b/crates/victory-shader/src/emit/wave64_tests.rs
+@@ -282,6 +282,7 @@
+         root_srvs: lowered.root_srvs,
+         root_uavs: lowered.root_uavs,
+         root_indexed_views: res.root_indexed_views,
++        half_views: Vec::new(),
+     };
+     if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+         let mut copy = shader.dxil.clone();
+diff --git a/crates/victory-shader/src/emit/mod.rs b/crates/victory-shader/src/emit/mod.rs
+--- a/crates/victory-shader/src/emit/mod.rs
++++ b/crates/victory-shader/src/emit/mod.rs
+@@ -2763,6 +2763,7 @@
+             root_srvs: l.root_srvs,
+             root_uavs: l.root_uavs,
+             root_indexed_views: Vec::new(),
++            half_views: Vec::new(),
+         };
+         let (root, pso) = host.compute_pipeline(&cs).unwrap();
+         // Twelve dwords: the loads below run across the view's end.
+@@ -3333,6 +3334,7 @@
+             root_srvs: Vec::new(),
+             root_uavs: Vec::new(),
+             root_indexed_views: Vec::new(),
++            half_views: Vec::new(),
+         };
+         validate(&vs);
+         // One triangle covers an 8x8 target, with attribute values 2, 6, 10.
+diff --git a/crates/victory-shader/src/emit/intersect_tests.rs b/crates/victory-shader/src/emit/intersect_tests.rs
+--- a/crates/victory-shader/src/emit/intersect_tests.rs
++++ b/crates/victory-shader/src/emit/intersect_tests.rs
+@@ -505,6 +505,15 @@
+ fn run(wide: bool, descriptor: Descriptor, pointers: u64, sort: bool) {
+     let (shader, res) = build(wide, descriptor).expect("the program lowers");
+     assert_eq!(res.bvh.len(), 1);
++    // The test fixture has already built its nodes. Set the same word that
++    // the runtime sets once it is safe for the shader to traverse them.
++    let mut constants = vec![0; shader.user_data_dwords().max(1) as usize];
++    let structures = shader
++        .user_data
++        .iter()
++        .find(|word| word.root == RootType::Other(super::USER_STRUCTURES))
++        .expect("translated shader reads the structures readiness word");
++    constants[structures.index as usize] = 1;
+     let (scene, batches) = scene();
+     // The reference must see a bit of everything, or the comparison
+     // proves little.
+@@ -560,7 +569,7 @@
+                     &root,
+                     &pso,
+                     &Dispatch {
+-                        roots: vec![(0, Root::Constants(vec![0; 5]))],
++                        roots: vec![(0, Root::Constants(constants.clone()))],
+                         views: &[
+                             View::Buffer {
+                                 data: &data,

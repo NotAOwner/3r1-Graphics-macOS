@@ -1,0 +1,52 @@
+diff --git a/crates/victory-gpu/src/descriptor.rs b/crates/victory-gpu/src/descriptor.rs
+--- a/crates/victory-gpu/src/descriptor.rs
++++ b/crates/victory-gpu/src/descriptor.rs
+@@ -2196,7 +2196,11 @@
+         };
+         let mut h: This = std::ptr::null();
+         assert_eq!(create(desc, placement, &mut h), S_OK);
+-        if let Some(host) = heap(h).host() {
++        let host = heap(h).host();
++        if std::env::var_os("VICTORY_REQUIRE_TEST_GPU").is_some() {
++            assert!(host.is_some(), "no D3D12 host descriptor heap");
++        }
++        if let Some(host) = host {
+             let mut elsewhere = [0u64; 2];
+             let source = elsewhere.as_mut_ptr() as u64;
+             let sampler = [21, 3, 3, 3, 0, 1, 0, 0, 0, 0, 0, 0x7f7f_ffff, 0];
+@@ -2212,6 +2216,14 @@
+             assert!(!host.made(5));
+             sync_heaps();
+             assert!(host.made(5));
++            // An unchanged round keeps the existing mirror. A subsequent
++            // raw write to the same slot must be observed again.
++            sync_heaps();
++            assert!(host.made(5));
++            unsafe { memory.cast::<u8>().add(5 * 16).write_bytes(0, 16) };
++            sync_heaps();
++            assert!(!host.made(5));
++            eprintln!("synthetic descriptor mirror: write, clean round and clear matched");
+         }
+         slot::<extern "system" fn(This) -> u32>(h, 0x10)(h);
+         // SAFETY: this allocation belongs to the test.
+diff --git a/crates/victory-gpu/src/resource.rs b/crates/victory-gpu/src/resource.rs
+--- a/crates/victory-gpu/src/resource.rs
++++ b/crates/victory-gpu/src/resource.rs
+@@ -4125,7 +4125,8 @@
+     fn buffer_data_reaches_the_host_texture() {
+         use windows::Win32::Graphics::Direct3D12::*;
+         let Some(host) = crate::host::host() else {
+-            return; // no host GPU here
++            assert!(std::env::var_os("VICTORY_REQUIRE_TEST_GPU").is_none(), "no D3D12 host device");
++            return;
+         };
+         let null = std::ptr::null();
+         let iid = &RESOURCE_IIDS[0];
+@@ -4315,6 +4316,7 @@
+             let at = row * 256;
+             assert_eq!(read[at..at + 16], bytes[at..at + 16], "row {row}");
+         }
++        eprintln!("synthetic texture upload/readback: 64 bytes matched");
+     }
+ 
+     /// A 16-bit depth texture the title also asks unordered access for gets
