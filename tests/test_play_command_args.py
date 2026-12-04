@@ -135,6 +135,73 @@ class TestPlayCommandArgs(unittest.TestCase):
             self.assertEqual(actual[0], str(home / "Library/Application Support/3r1/Graphics-V5-macos-perf-wave14"))
             self.assertEqual(actual[3], "")
 
+    @unittest.skipUnless(Path("/usr/bin/shasum").is_file(), "launcher SHA-256 tool required")
+    def test_wave15_reuses_state_and_requires_a_matching_build(self) -> None:
+        bash = _find_bash()
+        if not bash:
+            self.skipTest("bash not available")
+        with tempfile.TemporaryDirectory(prefix="wave15-launcher-") as tmp:
+            root = Path(tmp).resolve()
+            base = root / "Graphics"
+            state = root / "Graphics-macos-perf-wave14"
+            binary = state / "bin"
+            binary.mkdir(parents=True)
+            bottles = root / "Bottles"
+            (bottles / "Test" / "drive_c").mkdir(parents=True)
+            game = root / "stub-game"
+            game.mkdir()
+            (game / "game_scarlett_master.exe").write_bytes(b"stub")
+            app = root / "CrossOver.app"
+            wine = app / "Contents" / "SharedSupport" / "CrossOver" / "bin" / "wine"
+            wine.parent.mkdir(parents=True)
+            wine.write_text("#!/bin/sh\nexit 99\n", encoding="utf-8", newline="\n")
+            wine.chmod(0o700)
+            payload = b"stub runtime"
+            (binary / "victory.exe").write_bytes(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+            (binary / "runtime.sha256").write_text(f"{digest}  victory.exe\n", encoding="utf-8", newline="\n")
+            settings = state / "settings"
+            saved = f"{game}\nTest\n\n"
+            settings.write_text(saved, encoding="utf-8", newline="\n")
+
+            env = dict(os.environ, GRAPHICS_V5_HOME=str(base), GRAPHICS_V5_BOTTLES=str(bottles),
+                       GRAPHICS_V5_CROSSOVER_APP=str(app), GRAPHICS_V5_USE_STOCK_D3DM="1")
+            for key in ("GRAPHICS_V5_GPTK_CX_ROOT", "GRAPHICS_V5_FAST_SERVER"):
+                env.pop(key, None)
+
+            def play(mode):
+                return subprocess.run([bash, str(PLAY_COMMAND), mode, "--check"], cwd=REPO_ROOT,
+                                      env=env, capture_output=True, text=True, check=False)
+
+            self.assertEqual(play("--wave14").returncode, 0)
+            self.assertNotEqual(play("--wave15").returncode, 0)
+            rejected_setup = subprocess.run(
+                [bash, "Setup.command", "--wave15", "--game-dir", str(game), "--bottle", "Test"],
+                cwd=REPO_ROOT, env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(rejected_setup.returncode, 0)
+            self.assertEqual(settings.read_text(encoding="utf-8"), saved)
+            self.assertEqual((binary / "victory.exe").read_bytes(), payload)
+
+            patch_chain = subprocess.run(
+                [bash, "-c", 'source "$1"; select_runtime_profile 1 0 1 1; printf "%s\n" "$PIN" "$PATCHES"',
+                 "_", "scripts/graphics-v5-common.sh"],
+                cwd=REPO_ROOT, env=env, capture_output=True, text=True, check=True,
+            ).stdout.splitlines()
+            revision, patches = patch_chain
+            hashes = [f"patch: {hashlib.sha256((REPO_ROOT / path).read_bytes()).hexdigest()} {path}"
+                      for path in patches.split()]
+            self.assertEqual(sum("graphics-wave15." in item for item in hashes), 6)
+            manifest = binary / "build-manifest.txt"
+            record = "\n".join([f"revision: {revision}", *hashes, f"victory.exe: {digest}", ""])
+            manifest.write_text(record, encoding="utf-8", newline="\n")
+            result = play("--wave15")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Wave 15.1", result.stdout)
+            self.assertNotEqual(play("--wave14").returncode, 0)
+            manifest.write_text(record.replace(hashes[-1], "patch: invalid"), encoding="utf-8", newline="\n")
+            self.assertNotEqual(play("--wave15").returncode, 0)
+
     def test_cx_app_uses_quoted_z_drive_path(self) -> None:
         text = PLAY_COMMAND.read_text(encoding="utf-8")
         self.assertIn('"Z:$BIN/victory.exe"', text)

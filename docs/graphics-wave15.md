@@ -141,3 +141,18 @@ expected word at byte offset 64. It then replaces the same view with a
 null descriptor and checks a zero readback. D3DMetal 4.0b3 returned the
 expected word and zero. All seven focused tests passed on this candidate.
 DXC was loaded from the existing runtime DLL path. [Microsoft descriptor handle contract](https://learn.microsoft.com/en-us/windows/win32/direct3d12/creating-descriptor-heaps#descriptor-handles)
+
+## Source build selection
+
+`Setup.command --wave15` selects the verified patch chain in the existing
+Wave 14.1 profile layout. It uses the existing bottle, cache and data paths.
+Setup builds only when the profile has no installed `bin` directory. When
+a binary is already installed, the command verifies the selected build and
+returns before writing settings if its provenance differs. `Play.command
+--wave15 --check` also verifies the installed executable, source pin and
+ordered patch hashes before reporting the profile.
+
+The live installation on the validation Mac remains Wave 14.1. The
+Wave 14.1 integrity check passed, and the Wave 15.1 check rejected that
+binary as expected. The same seven synthetic fixtures passed under
+D3DMetal 4.0b3 on the Wave 14.1 reference with the test-only updates applied.
