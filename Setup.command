@@ -7,9 +7,12 @@ source "$ROOT/scripts/graphics-v5-common.sh"
 usage() {
     cat <<'USAGE'
 Uso: ./Setup.command --game-dir "/percorso/gioco" --dxc-dir "/percorso/DXC/bin/x64" [--bottle GraphicsV5] [--fast-server /percorso/wineserver]
-     ./Setup.command [--source-repo "/checkout/VIctory"] [--offline] [--macos-perf]
+     ./Setup.command [--source-repo "/checkout/VIctory"] [--offline] [--macos-perf | --wave13 | --wave14] [--require-gptk4]
 Senza i percorsi, il setup li chiede nel Terminale. --offline richiede sorgente locale e dipendenze Cargo già in cache.
 --macos-perf applica anche le patch opzionali Rosetta wide-stores e ottimizzazioni CPU/UMA Apple Silicon.
+--wave13 crea un runtime sperimentale separato con le correzioni di sincronizzazione.
+--wave14 crea un profilo separato con gli aggiornamenti fino a Wave 14.1.
+--require-gptk4 verifica D3DMetal 4 prima di compilare o salvare la configurazione.
 USAGE
 }
 
@@ -20,6 +23,9 @@ FAST_SERVER=${GRAPHICS_V5_FAST_SERVER:-}
 SOURCE_REPO=$UPSTREAM
 OFFLINE=()
 MACOS_PERF=0
+WAVE13=0
+WAVE14=0
+REQUIRE_GPTK4=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --game-dir|--dxc-dir|--bottle|--source-repo|--fast-server)
@@ -33,18 +39,27 @@ while [ "$#" -gt 0 ]; do
             esac
             shift 2 ;;
         --offline) OFFLINE=(--offline); shift ;;
+        --wave14) MACOS_PERF=1; WAVE14=1; shift ;;
+        --wave13) MACOS_PERF=1; WAVE13=1; shift ;;
         --macos-perf) MACOS_PERF=1; shift ;;
+        --require-gptk4) REQUIRE_GPTK4=1; shift ;;
         --help|-h) usage; exit 0 ;;
         *) fail "Opzione sconosciuta: $1. Usa --help." ;;
     esac
 done
-select_runtime_profile "$MACOS_PERF"
+if [ "$WAVE13" -eq 1 ] && [ "$WAVE14" -eq 1 ]; then
+    fail 'Scegli un solo profilo tra --wave13 e --wave14.'
+fi
+select_runtime_profile "$MACOS_PERF" "$WAVE13" "$WAVE14"
 if [ -z "$GAME_DIR" ]; then
     [ -t 0 ] || fail 'Indica --game-dir.'
     read -r -p 'Percorso assoluto della cartella del gioco: ' GAME_DIR
 fi
 validate_inputs
 validate_fastwine
+if [ "$REQUIRE_GPTK4" -eq 1 ]; then
+    select_d3dmetal "$REQUIRE_GPTK4"
+fi
 
 umask 077
 mkdir -p "$STATE"
@@ -104,9 +119,16 @@ else
 fi
 
 settings=$(mktemp "$STATE/settings.XXXXXXXX")
-printf '%s\n%s\n%s\n' "$GAME_DIR" "$BOTTLE" "$FAST_SERVER" > "$settings"
+{
+    printf '%s\n%s\n%s\n' "$GAME_DIR" "$BOTTLE" "$FAST_SERVER"
+    if [ "$REQUIRE_GPTK4" -eq 1 ]; then printf 'require-gptk4\n'; fi
+} > "$settings"
 /bin/mv -f "$settings" "$STATE/settings"
-if [ "$MACOS_PERF" -eq 1 ]; then
+if [ "$WAVE14" -eq 1 ]; then
+    printf 'Graphics V5 Wave 14 pronto. Esegui bash Play.command --wave14 --check.\n'
+elif [ "$WAVE13" -eq 1 ]; then
+    printf 'Graphics V5 Wave 13 pronto. Esegui bash Play.command --wave13 --check.\n'
+elif [ "$MACOS_PERF" -eq 1 ]; then
     printf 'Graphics V5 macOS perf pronto. Esegui bash Play.command --macos-perf --check.\n'
 else
     printf 'Graphics V5 pronto. Apri Play.command oppure esegui ./Play.command --check.\n'

@@ -33,6 +33,42 @@ validate_inputs() {
     [ -d "$BOTTLES/$BOTTLE/drive_c" ] || fail "Crea la bottle a 64 bit '$BOTTLE' in CrossOver."
 }
 
+select_d3dmetal() {
+    GPTK_OVERLAY_CX_ROOT=${GRAPHICS_V5_GPTK_CX_ROOT:-}
+    if [ -n "$GPTK_OVERLAY_CX_ROOT" ]; then
+        case "$GPTK_OVERLAY_CX_ROOT" in
+            *$'\n'*|*$'\r'*) fail 'GRAPHICS_V5_GPTK_CX_ROOT deve stare su una sola riga.' ;;
+            /*) ;;
+            *) fail 'GRAPHICS_V5_GPTK_CX_ROOT deve essere un percorso assoluto.' ;;
+        esac
+        [ -f "$GPTK_OVERLAY_CX_ROOT/lib64/apple_gptk/external/libd3dshared.dylib" ] &&
+        [ -f "$GPTK_OVERLAY_CX_ROOT/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist" ] ||
+            fail "Overlay D3DMetal incompleto: $GPTK_OVERLAY_CX_ROOT."
+    elif [ "${GRAPHICS_V5_USE_STOCK_D3DM:-0}" != "1" ]; then
+        local DEFAULT_GPTK_OVERLAY="$(dirname "$STATE")/cxroot-gptk4"
+        if [ -f "$DEFAULT_GPTK_OVERLAY/lib64/apple_gptk/external/libd3dshared.dylib" ] &&
+           [ -f "$DEFAULT_GPTK_OVERLAY/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist" ]; then
+            GPTK_OVERLAY_CX_ROOT=$DEFAULT_GPTK_OVERLAY
+        fi
+    fi
+    # Detect the selected backend, not the bundled backend when an overlay is active.
+    D3DM_ROOT=${GPTK_OVERLAY_CX_ROOT:-$CX_ROOT}
+    local D3DM_PLIST="$D3DM_ROOT/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist"
+    # PlistBuddy prints "File Doesn't Exist, Will Create: <path>" on stdout for a missing file: read only an existing
+    # plist and keep only a value that looks like a version, so a missing one is "unknown" rather than that message.
+    D3DM_VER=
+    [ ! -f "$D3DM_PLIST" ] || D3DM_VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$D3DM_PLIST" 2>/dev/null || printf '')
+    case "$D3DM_VER" in [0-9]*) ;; *) D3DM_VER= ;; esac
+    D3DM_IS_4=0
+    case "$D3DM_VER" in 4|4.*) D3DM_IS_4=1 ;; esac
+    if [ "$1" -eq 1 ]; then
+        [ "$D3DM_IS_4" -eq 1 ] || fail "D3DMetal 4 richiesto, rilevato ${D3DM_VER:-sconosciuto} in $D3DM_ROOT."
+        [ -r "$D3DM_ROOT/lib64/apple_gptk/external/D3DMetal.framework/D3DMetal" ] &&
+            [ -r "$D3DM_ROOT/lib64/apple_gptk/external/libd3dshared.dylib" ] ||
+            fail "Installazione D3DMetal 4 incompleta: $D3DM_ROOT."
+    fi
+}
+
 read_runtime() {
     [ -f "$BIN/runtime.sha256" ] || fail 'Installazione mancante. Esegui Setup.command.'
     (cd "$BIN" && /usr/bin/shasum -a 256 -c runtime.sha256 >/dev/null) ||
@@ -47,6 +83,18 @@ select_runtime_profile() {
         STATE="${STATE}-macos-perf"
         BIN="$STATE/bin"
         PATCHES="$PATCHES docs/graphics-v5-rosetta-wide-stores.patch docs/graphics-v5-macos-perf.patch"
+        if [ "${2:-0}" -eq 1 ] || [ "${3:-0}" -eq 1 ]; then
+            STATE="${STATE}-wave13"
+            BIN="$STATE/bin"
+            PATCHES="$PATCHES docs/graphics-v5-wave13-correctness.patch"
+        fi
+        if [ "${3:-0}" -eq 1 ]; then
+            STATE="${STATE%-wave13}-wave14"
+            BIN="$STATE/bin"
+            PATCHES="$PATCHES docs/graphics-wave14.1-scheduler.patch docs/graphics-wave13.9.2-scheduler.patch"
+            PATCHES="$PATCHES docs/graphics-wave13.9.3-adaptive-budget.patch docs/graphics-wave13.9.4-fence-wait.patch"
+            PATCHES="$PATCHES docs/graphics-wave13.9.5-alias-textures.patch docs/graphics-wave14-warm-summary.patch"
+        fi
     fi
 }
 

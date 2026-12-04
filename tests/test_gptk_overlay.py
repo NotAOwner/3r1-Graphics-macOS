@@ -172,6 +172,86 @@ class TestGptkOverlay(unittest.TestCase):
             self.assertIn("percorso assoluto", res.stderr)
 
     @unittest.skipUnless(
+        Path("/usr/bin/shasum").is_file() and Path("/usr/libexec/PlistBuddy").is_file(),
+        "macOS tools required for launcher preflight",
+    )
+    def test_required_gptk4_rejects_fallback_and_incomplete_installations(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="required gptk test ") as tmp:
+            root = Path(tmp)
+            parent, state, _, gptk_lib, env_dump, env = _setup_mock_env(root)
+            settings = state / "settings"
+            saved_settings = settings.read_bytes()
+            setup = REPO_ROOT / "Setup.command"
+            overlay = parent / "cxroot-gptk4"
+            commands = (
+                ("bash", str(setup), "--game-dir", str(root / "Game Dir"), "--bottle", "GraphicsV5", "--require-gptk4"),
+                ("bash", str(PLAY_COMMAND), "--require-gptk4", "--check"),
+            )
+
+            def check(command, expected):
+                result = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
+                if expected:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(expected, result.stderr)
+                    self.assertEqual(settings.read_bytes(), saved_settings)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(env_dump.exists())
+
+            for command in commands:
+                check(command, "rilevato 3.0")
+            subprocess.run(
+                ["bash", str(SETUP_OVERLAY), "--gptk-lib", str(gptk_lib)],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            for command in commands:
+                check(command, "Installazione D3DMetal 4 incompleta")
+
+            framework = gptk_lib / "external" / "D3DMetal.framework"
+            (framework / "D3DMetal").write_bytes(b"synthetic framework")
+            for command in commands:
+                check(command, None)
+            self.assertTrue(overlay.is_dir())
+            self.assertEqual(settings.read_bytes(), saved_settings + b"require-gptk4\n")
+            saved_settings = settings.read_bytes()
+            env["GRAPHICS_V5_USE_STOCK_D3DM"] = "1"
+            check(("bash", str(PLAY_COMMAND), "--check"), "rilevato 3.0")
+
+    @unittest.skipUnless(
+        Path("/usr/bin/shasum").is_file() and Path("/usr/libexec/PlistBuddy").is_file(),
+        "macOS tools required for FastWine preflight",
+    )
+    def test_fastwine_starts_in_selected_prefix_and_stops_on_existing_server(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fastwine prefix test ") as tmp:
+            root = Path(tmp)
+            _, state, cx_root, _, env_dump, env = _setup_mock_env(root)
+            _write_plist(cx_root.parent.parent / "Info.plist", "26.3")
+            nls = root / "FastWine" / "share" / "wine" / "nls"
+            nls.mkdir(parents=True)
+            (nls / "l_intl.nls").touch()
+            server = root / "FastWine" / "bin" / "wineserver"
+            server.parent.mkdir()
+            server.write_text(
+                "#!/bin/sh\n"
+                'printf "%s\\n" "$WINEPREFIX" "$WINESERVER" "$1"\n'
+                "exit 2\n",
+                encoding="utf-8",
+            )
+            server.chmod(0o700)
+
+            result = subprocess.run(
+                ["bash", str(PLAY_COMMAND), "--fast-server", str(server)],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("ha già un wineserver attivo", result.stderr)
+            self.assertFalse(env_dump.exists())
+            log = next((state / "logs").glob("graphics-v5-*")).read_text(encoding="utf-8")
+            self.assertIn(str(Path(env["GRAPHICS_V5_BOTTLES"]) / "GraphicsV5"), log)
+            self.assertIn(str(server), log)
+            self.assertIn("-p10", log)
+
+    @unittest.skipUnless(
         Path("/usr/bin/caffeinate").is_file()
         and Path("/usr/bin/shasum").is_file()
         and Path("/usr/libexec/PlistBuddy").is_file(),

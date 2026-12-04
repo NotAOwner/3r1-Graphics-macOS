@@ -14,6 +14,11 @@ TELETUBBY_CLEARED=0
 PERF_OPTS_USED=0
 CHECK=0
 MACOS_PERF=0
+WAVE13=0
+WAVE14=0
+PIPELINE_BOOK=0
+WARM_USED=0
+REQUIRE_GPTK4=0
 FAST_SERVER=${GRAPHICS_V5_FAST_SERVER:-}
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -54,10 +59,15 @@ while [ "$#" -gt 0 ]; do
         --fast-server)
             [ "$#" -ge 2 ] && [ -n "$2" ] || fail 'Indica il percorso al wineserver.'
             FAST_SERVER=$2; shift 2 ;;
+        --pipeline-book) PIPELINE_BOOK=1; shift ;;
+        --warm-used) WARM_USED=1; shift ;;
+        --wave14) MACOS_PERF=1; WAVE14=1; shift ;;
+        --wave13) MACOS_PERF=1; WAVE13=1; shift ;;
         --macos-perf) MACOS_PERF=1; shift ;;
+        --require-gptk4) REQUIRE_GPTK4=1; shift ;;
         --check) CHECK=1; shift ;;
         --help|-h)
-            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--macos-perf [--sharp-30 | --quality-1440p | --quality-4k] [--console series-s|series-x] [--resolution 1920x1080|2560x1440|3840x2160] [--render-scale 0.35|0.4|0.5|0.67] [--texture-budget 85|70|55] [--metalfx 0|1] [--sharp 0.0..1.0] [--teletubby [purple|green|yellow|red|duo|off]]] [--check]\n'
+            printf 'Uso: ./Play.command [--texture-budget 70|55] [--fast-server /percorso/wineserver] [--macos-perf [--sharp-30 | --quality-1440p | --quality-4k] [--console series-s|series-x] [--resolution 1920x1080|2560x1440|3840x2160] [--render-scale 0.35|0.4|0.5|0.67] [--texture-budget 85|70|55] [--metalfx 0|1] [--sharp 0.0..1.0] [--teletubby [purple|green|yellow|red|duo|off]]] [--wave13 | --wave14 [--pipeline-book | --warm-used]] [--require-gptk4] [--check]\n'
             exit 0 ;;
         *) fail "Opzione sconosciuta: $1. Usa --help." ;;
     esac
@@ -65,7 +75,16 @@ done
 if [ "$MACOS_PERF" -eq 0 ] && { [ "$PERF_OPTS_USED" -eq 1 ] || [ "$BUDGET" = "85" ]; }; then
     fail 'Le opzioni --console, --resolution, --render-scale, --metalfx, --sharp, --teletubby e --texture-budget 85 richiedono --macos-perf.'
 fi
-select_runtime_profile "$MACOS_PERF"
+if [ "$WAVE13" -eq 1 ] && [ "$WAVE14" -eq 1 ]; then
+    fail 'Scegli un solo profilo tra --wave13 e --wave14.'
+fi
+if [ "$PIPELINE_BOOK" -eq 1 ] && [ "$WARM_USED" -eq 1 ]; then
+    fail 'Scegli --pipeline-book per la raccolta o --warm-used per preparare la cache.'
+fi
+if [ "$WAVE14" -eq 0 ] && { [ "$PIPELINE_BOOK" -eq 1 ] || [ "$WARM_USED" -eq 1 ]; }; then
+    fail 'Le opzioni --pipeline-book e --warm-used richiedono --wave14.'
+fi
+select_runtime_profile "$MACOS_PERF" "$WAVE13" "$WAVE14"
 case "$CONSOLE" in series-s|series-x) ;; *) fail 'La console deve essere series-s o series-x.' ;; esac
 case "$RESOLUTION" in 1920x1080|2560x1440|3840x2160) ;; *) fail 'La risoluzione deve essere 1920x1080, 2560x1440 o 3840x2160.' ;; esac
 if [ "$MACOS_PERF" -eq 1 ]; then
@@ -92,39 +111,17 @@ SHARP_VALID=$(LC_ALL=C /usr/bin/awk -v s="$SHARP" 'BEGIN {
 SHARP_ON=$(LC_ALL=C /usr/bin/awk -v s="$SHARP" 'BEGIN { print (s + 0 > 0) ? "1" : "0"; }')
 [ -f "$STATE/settings" ] || fail 'Prima esegui Setup.command.'
 {
-    IFS= read -r GAME_DIR
-    IFS= read -r BOTTLE &&
-        { IFS= read -r SAVED_FAST_SERVER || SAVED_FAST_SERVER=; }
-} < "$STATE/settings" || fail 'Configurazione incompleta. Riesegui Setup.command.'
+    IFS= read -r GAME_DIR &&
+    IFS= read -r BOTTLE || fail 'Configurazione incompleta. Riesegui Setup.command.'
+    IFS= read -r SAVED_FAST_SERVER || SAVED_FAST_SERVER=
+    IFS= read -r SAVED_BACKEND_REQUIREMENT || SAVED_BACKEND_REQUIREMENT=
+} < "$STATE/settings"
 FAST_SERVER=${FAST_SERVER:-$SAVED_FAST_SERVER}
+if [ "$SAVED_BACKEND_REQUIREMENT" = require-gptk4 ]; then REQUIRE_GPTK4=1; fi
 validate_inputs
 read_runtime
 validate_fastwine
-GPTK_OVERLAY_CX_ROOT=${GRAPHICS_V5_GPTK_CX_ROOT:-}
-if [ -n "$GPTK_OVERLAY_CX_ROOT" ]; then
-    case "$GPTK_OVERLAY_CX_ROOT" in
-        *$'\n'*|*$'\r'*) fail 'GRAPHICS_V5_GPTK_CX_ROOT deve stare su una sola riga.' ;;
-        /*) ;;
-        *) fail 'GRAPHICS_V5_GPTK_CX_ROOT deve essere un percorso assoluto.' ;;
-    esac
-    [ -f "$GPTK_OVERLAY_CX_ROOT/lib64/apple_gptk/external/libd3dshared.dylib" ] &&
-    [ -f "$GPTK_OVERLAY_CX_ROOT/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist" ] ||
-        fail "Overlay D3DMetal incompleto: $GPTK_OVERLAY_CX_ROOT."
-elif [ "${GRAPHICS_V5_USE_STOCK_D3DM:-0}" != "1" ]; then
-    DEFAULT_GPTK_OVERLAY="$(dirname "$STATE")/cxroot-gptk4"
-    if [ -f "$DEFAULT_GPTK_OVERLAY/lib64/apple_gptk/external/libd3dshared.dylib" ] &&
-       [ -f "$DEFAULT_GPTK_OVERLAY/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist" ]; then
-        GPTK_OVERLAY_CX_ROOT=$DEFAULT_GPTK_OVERLAY
-    fi
-fi
-# Detect the selected backend, not the bundled backend when an overlay is active.
-D3DM_ROOT=${GPTK_OVERLAY_CX_ROOT:-$CX_ROOT}
-D3DM_PLIST="$D3DM_ROOT/lib64/apple_gptk/external/D3DMetal.framework/Resources/Info.plist"
-# PlistBuddy prints "File Doesn't Exist, Will Create: <path>" on stdout for a missing file: read only an existing
-# plist and keep only a value that looks like a version, so a missing one is "unknown" rather than that message.
-D3DM_VER=
-[ ! -f "$D3DM_PLIST" ] || D3DM_VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$D3DM_PLIST" 2>/dev/null || printf '')
-case "$D3DM_VER" in [0-9]*) ;; *) D3DM_VER= ;; esac
+select_d3dmetal "$REQUIRE_GPTK4"
 D3DM_IS_3=0
 case "$D3DM_VER" in 3|3.*) D3DM_IS_3=1 ;; esac
 BACKEND_LABEL=${D3DM_VER:-unknown}
@@ -132,7 +129,7 @@ if [ -n "$GPTK_OVERLAY_CX_ROOT" ]; then BACKEND_LABEL="$BACKEND_LABEL (overlay)"
 if [ "$D3DM_IS_3" -eq 1 ]; then BACKEND_LABEL="$BACKEND_LABEL (compat mode)"; fi
 METALFX_ACTIVE=0
 if [ "$MACOS_PERF" -eq 1 ] && [ "$METALFX" -eq 1 ]; then
-    if [ "$D3DM_IS_3" -eq 0 ] &&
+    if [ "$D3DM_IS_4" -eq 1 ] &&
        [ -e "$D3DM_ROOT/lib64/apple_gptk/wine/x86_64-windows/nvngx.dll" ] &&
        [ -e "$D3DM_ROOT/lib64/apple_gptk/wine/x86_64-unix/nvngx.so" ]; then
         METALFX_ACTIVE=1
@@ -169,7 +166,18 @@ if [ "$MACOS_PERF" -eq 1 ]; then
 else
     printf 'Graphics V5 | bottle %s | D3DMetal %s | 1920x1080 | render 50%% | texture %s%%\n' "$BOTTLE" "$BACKEND_LABEL" "$BUDGET"
 fi
-[ "$CHECK" -eq 0 ] || exit 0
+if [ "$WAVE13" -eq 1 ]; then printf 'Wave 13 correctness candidate (isolated runtime)\n'; fi
+if [ "$WAVE14" -eq 1 ]; then
+    printf 'Wave 14.1 (runtime isolato)\n'
+fi
+if [ "$CHECK" -eq 1 ]; then
+    if [ -n "$FAST_SERVER" ]; then
+        printf 'FastWine: configurato per CrossOver 26.3.\n'
+    else
+        printf 'FastWine: non configurato.\n'
+    fi
+    exit 0
+fi
 
 umask 077
 mkdir -p "$STATE/cache" "$STATE/data" "$STATE/logs"
@@ -193,8 +201,12 @@ log=$(mktemp "$STATE/logs/graphics-v5-$(date +%Y%m%d-%H%M%S).XXXXXXXX")
 printf 'Log: %s\n' "$log"
 
 # Ignore inherited profile overrides so the published settings are reproducible
-# (preserve explicit VICTORY_FPS_LIMIT and VICTORY_TEX_OVERRIDE only for the opt-in --macos-perf profile).
+# Preserve explicit performance options and the Wave 14 switches for their corresponding profiles.
 OPT_FPS_LIMIT=${VICTORY_FPS_LIMIT:-}
+OPT_FAST_FENCE=${VICTORY_3R1_FAST_FENCE:-0}
+OPT_ALIAS_TEXTURES=${VICTORY_3R1_ALIAS_TEXTURES:-0}
+OPT_ADAPTIVE_TEXTURE=${VICTORY_3R1_ADAPTIVE_TEXTURE:-0}
+OPT_SKIP_EXHAUSTED=${VICTORY_3R1_TEXTURE_SKIP_EXHAUSTED:-0}
 for key in ${!VICTORY_@}; do unset "$key"; done
 unset D3DM_ENABLE_METALFX
 export CX_ROOT CX_BOTTLE_PATH="$BOTTLES" WINEPREFIX="$BOTTLES/$BOTTLE"
@@ -221,7 +233,11 @@ else
     export D3DM_MTL4=1 VICTORY_MAC_PRIMITIVE_VARYINGS=1
 fi
 export VICTORY_AMBIENT=1 VICTORY_AUDIO_DOWNMIX=1 VICTORY_INDIRECT_BATCH=1 VICTORY_MAP_THREADS=8
-export VICTORY_PIPELINE_BOOK=0 VICTORY_LOG=info
+export VICTORY_PIPELINE_BOOK="$PIPELINE_BOOK" VICTORY_LOG=info
+if [ "$WAVE14" -eq 1 ]; then
+    export VICTORY_3R1_FAST_FENCE="$OPT_FAST_FENCE" VICTORY_3R1_ALIAS_TEXTURES="$OPT_ALIAS_TEXTURES"
+    export VICTORY_3R1_ADAPTIVE_TEXTURE="$OPT_ADAPTIVE_TEXTURE" VICTORY_3R1_TEXTURE_SKIP_EXHAUSTED="$OPT_SKIP_EXHAUSTED"
+fi
 if [ "$MACOS_PERF" -eq 1 ]; then
     export VICTORY_WAIT_RESIDENT=0 VICTORY_TEXTURE_NO_WAIT=1 VICTORY_WIDE_SPIN=150
     export VICTORY_INDIRECT_BATCH=2 VICTORY_LIST_FAST=1 VICTORY_PIPELINE_EVERY_DRAW=0
@@ -257,6 +273,10 @@ else
     D3DM_MTL4_SEEN=no
 fi
 {
+    if [ "$WAVE14" -eq 1 ]; then
+        printf 'launch: Wave 14.1 catalog=%s warm-used=%s fast-fence=%s alias-textures=%s adaptive-texture=%s skip-exhausted=%s\n' \
+            "$PIPELINE_BOOK" "$WARM_USED" "$OPT_FAST_FENCE" "$OPT_ALIAS_TEXTURES" "$OPT_ADAPTIVE_TEXTURE" "$OPT_SKIP_EXHAUSTED"
+    fi
     printf 'launch: D3DMetal %s, source %s, compatibility profile %s\n' "${D3DM_VER:-unknown}" "$D3DM_SOURCE" \
         "$([ "$D3DM_IS_3" -eq 1 ] && echo on || echo off)"
     printf 'launch: D3DM_MTL4=%s VICTORY_MAC_PRIMITIVE_VARYINGS=%s VICTORY_PER_VERTEX_CENTER=%s (D3DM_MTL4 setting in this D3DMetal: %s)\n' \
@@ -291,31 +311,21 @@ if [ -n "$FAST_SERVER" ]; then
         FAST_SERVER="$fast_copy/bin/wineserver"
         printf 'FastWine NLS: isolated copy ready.\n' | tee -a "$log"
     fi
-    # lsof can miss a running FastWine executable on macOS. Match the exact
-    # executable path and current UID instead of matching a process name.
-    fastwine_running() {
-        /bin/ps -axww -o uid=,comm= | /usr/bin/awk -v uid="$(id -u)" -v path="$FAST_SERVER" '
-            $1 == uid {
-                sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "")
-                if ($0 == path) found=1
-            }
-            END { exit !found }'
-    }
-    # Start the patched server before the bottle loads a Windows process.
-    if ! fastwine_running; then
-        "$WINE" --bottle "$BOTTLE" --no-update --ux-app "$FAST_SERVER" -p >> "$log" 2>&1 < /dev/null &
-        for attempt in 1 2 3 4 5 6 7 8 9 10; do
-            fastwine_running && break
-            sleep 1
-        done
+    # Start the server directly in this prefix before CrossOver can start its bundled server.
+    # WINESERVER keeps Wine on the same executable if the server times out before a client connects.
+    export WINESERVER="$FAST_SERVER"
+    fastwine_status=0
+    "$WINESERVER" -p10 >> "$log" 2>&1 || fastwine_status=$?
+    if [ "$fastwine_status" -eq 2 ]; then
+        fail "La bottle '$BOTTLE' ha già un wineserver attivo. Chiudi i programmi della bottle e riprova. Log: $log"
     fi
-    if ! fastwine_running; then
+    if [ "$fastwine_status" -ne 0 ]; then
         if /usr/bin/grep -Fq 'failed to load l_intl.nls' "$log"; then
-            fail "FastWine non trova i dati NLS. Verifica ../share/wine/nls/l_intl.nls rispetto al suo binario e il collegamento share/wine verso il CrossOver selezionato. Log: $log"
+            fail "FastWine non trova i dati NLS. Verifica ../share/wine/nls/l_intl.nls rispetto al suo binario. Log: $log"
         fi
-        fail "FastWine non rilevato. Chiudi i programmi nella bottle e controlla il log: $log"
+        fail "Avvio FastWine fallito nella bottle '$BOTTLE'. Log: $log"
     fi
-    printf 'FastWine executable process detected (path + UID).\n'
+    printf 'FastWine avviato nella bottle %s.\n' "$BOTTLE"
 fi
 
 cd "$BIN"
@@ -324,5 +334,13 @@ if [ -n "$GPTK_OVERLAY_CX_ROOT" ]; then
 else
     unset CX_ENV
 fi
+if [ "$WARM_USED" -eq 1 ]; then
+    runtime_args=(warm --used --jobs 3)
+else
+    runtime_args=(run "Z:$GAME_DIR/game_scarlett_master.exe" --console "$CONSOLE" --execute)
+fi
 /usr/bin/caffeinate -dim "$WINE" --bottle "$BOTTLE" --no-update --cx-app \
-    "Z:$BIN/victory.exe" run "Z:$GAME_DIR/game_scarlett_master.exe" --console "$CONSOLE" --execute >> "$log" 2>&1
+    "Z:$BIN/victory.exe" "${runtime_args[@]}" >> "$log" 2>&1
+if [ "$WARM_USED" -eq 1 ]; then
+    /usr/bin/grep -E 'pipelines known|host pipelines produced' "$log" || true
+fi

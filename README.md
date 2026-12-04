@@ -113,6 +113,8 @@ bash Play.command
 
 Setup builds the runtime and saves your paths. Use Play.command for subsequent sessions. Game files remain in their original location; cache and logs stay local. FastWine is optional.
 
+Use `--require-gptk4` with Setup.command to save the GPTK 4 requirement for later launches. The same option works with Play.command for a single run. The launcher checks the selected D3DMetal version and required library files. `Play.command --wave13 --require-gptk4 --check` also reports whether FastWine is configured.
+
 ## Graphics V5 architecture and profile
 
 | Component | Configuration |
@@ -164,3 +166,11 @@ Apple Silicon testers are welcome: report chip, RAM, macOS/CrossOver versions, b
 Thanks to the Leonida and VIctory contributors, including the [pinned VIctory upstream revision](https://github.com/Ahmet-Dedeler/VIctory/commit/d28238f9da092b4d6a851de01ff5191cfaf295c1), and to the Wine, CrossOver and DirectX Shader Compiler projects. Third-party components retain their respective licenses. This project is not affiliated with Rockstar Games or CodeWeavers.
 
 [GPL-3.0](LICENSE) · [Original upstream credits](README.upstream.md#credits)
+
+## Wave 13 — experimental correctness candidate
+
+An isolated opt-in profile addresses tile-fence error handling, presentation descriptor ownership and upload completion. See the [Wave 13 validation plan](docs/graphics-v5-wave13-correctness.md). Rust build, GPU validation and FPS gains are pending; Wave 12 remains available.
+
+## Wave 14.1 — experimental macOS profile
+
+Use `Setup.command --wave14` and `Play.command --wave14` to build and use the isolated profile. See the [Wave 14.1 guide](docs/graphics-wave14.md) for pipeline prewarm, optional GPU changes and validation status.
