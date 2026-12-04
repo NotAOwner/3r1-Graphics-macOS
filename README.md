@@ -34,6 +34,10 @@ VIctory · CrossOver · D3DMetal</p>
 
 On the [Wave 13 merge commit](https://github.com/fabriziodee/3r1-MetalBridge/commit/1880ff26042ae84484efa01c6ed3c8393f3ad510), [CI](https://github.com/fabriziodee/3r1-MetalBridge/actions/runs/47274356941) and [No Game Data](https://github.com/fabriziodee/3r1-MetalBridge/actions/runs/47274356987) passed; [Runtime](https://github.com/fabriziodee/3r1-MetalBridge/actions/runs/47274356964) was cancelled. Hosted checks are separate from physical GPU measurements.
 
+## Local Wave 14.1 HD validation — 4 December 2026
+
+On a physical M1 Max (32 GB), the consolidated Wave 14.1 profile launched and rendered an interactive outdoor scene at 1920×1080 output, 67% render scale, TAA2U and RCAS 0.20. Operator screenshots show 7–8 host FPS, 121.8–153.0 ms/frame, 4,792–7,931 draws/frame and 13.0–13.4 GB reported memory, with session uptime reaching 5:55. Blocky shadows and multicolour artifacts remain. This is not a sustained 30 FPS result or a controlled performance comparison. See [Wave 14.1 evidence and limitations](docs/graphics-wave14.md).
+
 ## V10.24.1 recovery on M1 Max
 
 The isolated profile booted to the dock scene. Separate CPU and Metal captures are available as summarized evidence. The 30 FPS gameplay milestone remains open. [Recovery and profiling checkpoint](docs/graphics-v10-24-1-m1-max-2026-12-02.md).

@@ -34,6 +34,10 @@ La [Wave 13 / PR #44](https://github.com/fabriziodee/3r1-MetalBridge/pull/44) è
 
 Sul [commit di merge Wave 13](https://github.com/fabriziodee/3r1-MetalBridge/commit/1880ff26042ae84484efa01c6ed3c8393f3ad510), [CI](https://github.com/fabriziodee/3r1-MetalBridge/actions/runs/47274356941) e [No Game Data](https://github.com/fabriziodee/3r1-MetalBridge/actions/runs/47274356987) sono riusciti; [Runtime](https://github.com/fabriziodee/3r1-MetalBridge/actions/runs/47274356964) è stato annullato. I test automatici sono distinti dalle misure su GPU fisica.
 
+## Validazione locale Wave 14.1 HD — 4 dicembre 2026
+
+Su M1 Max fisico (32 GB), il profilo Wave 14.1 consolidato ha avviato e renderizzato una scena esterna interattiva a 1920×1080, scala 67%, TAA2U e RCAS 0.20. Le schermate dell'operatore mostrano 7–8 FPS host, 121,8–153,0 ms/frame, 4.792–7.931 draw/frame e 13,0–13,4 GB di memoria riportata, con durata della sessione fino a 5:55. Restano ombre squadrate e artefatti multicolore. Non è una prova dei 30 FPS sostenuti né un confronto controllato. Vedi [evidenze e limiti Wave 14.1](docs/graphics-wave14.md).
+
 ## Ripristino V10.24.1 su M1 Max
 
 Il profilo isolato è arrivato alla scena del molo. Il rapporto riassume le acquisizioni CPU e Metal. La verifica dei 30 FPS reali resta aperta. [Checkpoint di ripristino e profilazione](docs/graphics-v10-24-1-m1-max-2026-12-02.md).

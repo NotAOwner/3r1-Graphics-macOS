@@ -36,3 +36,23 @@ registrato un crash, da investigare. Il gameplay, la resa delle texture e la
 stabilità della catena Wave 14.1 richiedono una verifica con D3DMetal su GPU
 fisica. Le prove sintetiche Metal UINT64 della Wave 13 restano in
 `tools/metal_uint64_compat.swift`.
+
+## Evidenze locali — 4 dicembre 2026
+
+Runtime di riferimento: VIctory d28238f9da092b4d6a851de01ff5191cfaf295c1, catena di 11 patch, Rust 1.98.1. SHA-256 victory.exe: 26fdd944512b7172b6181a52b92c594baf1df18be6fbc591f87a99fedd7fae01. Il binario HD coincide con quello di riferimento; i controlli di integrità dei tre binari sono passati. Non è una prova di riproducibilità indipendente.
+
+M1 Max 32 GB, CrossOver 26.3, D3DMetal 4.0b3 e FastWine. Due sessioni manuali sequenziali, circa 240 s ciascuna, output 1080p, scala 50%, TAA2U, budget texture 70%, opzioni sperimentali disattivate. I carichi non sono identici.
+
+| Metrica host | 13.9.5 | 14.1 |
+| --- | ---: | ---: |
+| FPS mediani | 7.30 | 7.60 |
+| ms/frame mediani | 137.1 | 131.1 |
+| Draw saltate/frame mediane | 138 | 131 |
+| Draw saltate ogni 1000 | 21.8 | 18.9 |
+| Finestre 3D con almeno 1000 draw/frame | 45 | 46 |
+
+Prove sintetiche su GPU fisica: clear/readback D3D12 (16 pixel RGBA) PASS, trasferimento buffer-texture PASS, guest entry sintetico exit 42 PASS. Recupero fence con evento mancante: 1001.607 ms con fast fence off, 9.344 ms con fast fence on; entrambe le prove PASS. Non equivale a un aumento degli FPS.
+
+Dopo il consolidamento locale, il profilo HD a scala 67% ha mostrato una scena esterna visibile, con 7–8 FPS host e uptime fino a 5:55 nelle schermate dell'operatore. Restano ombre squadrate e artefatti multicolore. Le schermate non vengono distribuite. Nessuna prova dei 30 FPS reali sostenuti; nessuna equivalenza fra CI, test sintetici e gameplay.
+
+Il profilo locale riutilizza una bottle esistente; chiudere ogni sessione prima di avviarne un'altra. Cache e dati dei profili restano separati. La Wave 13 rimane fallback.

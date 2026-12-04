@@ -2,6 +2,10 @@
 
 ## 4 December 2026
 
+- Recovered the existing Wave 14.1 runtime and documented operator-observed HD gameplay on M1 Max; no new build or 30 FPS claim.
+- Recuperato il runtime Wave 14.1 esistente e documentato il gameplay HD osservato su M1 Max; nessuna nuova build né dichiarazione di 30 FPS.
+- Respect explicit runtime configuration when discovering the consolidated local layout.
+
 - Added the isolated Wave 14.1 macOS profile, opt-in pipeline collection and prewarm, and a device-removal check in the fence wait. [Wave 14.1 guide](docs/graphics-wave14.md).
 - Aggiunti il profilo macOS isolato Wave 14.1, la raccolta e il prewarm facoltativi e il controllo della rimozione del dispositivo durante l'attesa della fence.
 
