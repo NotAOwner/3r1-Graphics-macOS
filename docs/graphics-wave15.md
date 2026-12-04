@@ -50,3 +50,59 @@ launcher checks, host correctness and gameplay measurements independent.
 The changes here were implemented against the licensed VIctory pin and public
 D3D12 contracts. [MacBox public design](https://github.com/aykhanium/MacBox) ·
 [Microsoft descriptor copying](https://learn.microsoft.com/en-us/windows/win32/direct3d12/copying-descriptors)
+
+## 15.1.2 · Pipeline outcomes
+
+The worker publishes a completed result separately from a compile that is
+still pending. Diagnostics identify a terminal translation or creation error,
+an explicit backend incompatibility, and a lost/unavailable host. Library
+adapter or driver mismatch and an unrecognized whole cache have a separate
+`cache-invalidated` event. A missing entry can also return `E_INVALIDARG`, so
+that result at entry lookup falls back to compilation as before. The new
+classification retains the existing PSO creation, fallback and scheduling
+policy. [Microsoft pipeline library contract](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device1-createpipelinelibrary)
+
+## 15.1.3 · Ordered command batches
+
+The late submission path sends the same slices of closed command lists, with
+the same prelude and barrier ordering, and signals the same fence afterward.
+It consumes existing cut indices directly. The joined and GPU profiling paths
+retain their original submission policy. The fixture compares 1,024 seeded
+command-list layouts and asserts an exact write/barrier/read/copy-back/signal
+trace. The benchmark measures batch planning with a synthetic submit callback.
+
+| Workload | Median (ns), Wave 14.1 → 15.1.3 | P95 (ns), Wave 14.1 → 15.1.3 | Plans/s, Wave 14.1 → 15.1.3 |
+| --- | ---: | ---: | ---: |
+| Joined submission | 41 → 41 | 42 → 42 | 42,516,115 → 45,959,232 |
+| 64 cut indices | 375 → 84 | 417 → 125 | 2,549,261 → 10,204,533 |
+
+The joined case is at timer granularity. Treat those throughput numbers as
+timing noise. The cut-heavy case measures CPU planning, independent of GPU
+execution and FPS.
+
+```sh
+RUSTUP_TOOLCHAIN=1.98.1 python3 -I tests/test_wave15_runtime_patches.py
+RUSTUP_TOOLCHAIN=1.98.1 python3 -I tests/test_wave15_runtime_patches.py --benchmark
+```
+
+## 15.1.4 · Generation-aware staged buffer views
+
+Both descriptor-table builders now check the originating record's generation
+before reusing a staged buffer view. A backing shadow can remain live while
+one of its resource views is released and its address reused. The existing
+shadow-liveness check still applies. The release/reuse fixture now tests that
+the lock-free generation mirror invalidates the old record and accepts the
+new one.
+
+## Patch provenance and build verification
+
+```sh
+bash scripts/check-wave15-source.sh /path/to/existing/licensed/victory-source
+```
+
+The check uses an isolated Git index and object store, applying the full
+Wave 14.1 chain and all Wave 15.1 patches to the source pin without checking
+out files. The Windows x64 release and diagnostics test sources passed
+offline Cargo checking. The candidate sources also linked into the existing
+test build directory with Rust 1.98.1 and MinGW. The installed Wave 14.1
+runtime retains its original executable and configuration.

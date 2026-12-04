@@ -1,0 +1,147 @@
+diff --git a/crates/victory-gpu/src/descriptor/host.rs b/crates/victory-gpu/src/descriptor/host.rs
+--- a/crates/victory-gpu/src/descriptor/host.rs
++++ b/crates/victory-gpu/src/descriptor/host.rs
+@@ -3468,13 +3468,7 @@
+                     misses.push(k);
+                     continue;
+                 }
+-                let reused = views.by_buf.get(&view).and_then(|cached| {
+-                    cached
+-                        .3
+-                        .as_ref()
+-                        .is_none_or(|(s, _, _)| s.is_alive())
+-                        .then(|| (cached.0, cached.1, cached.2.clone(), cached.3.clone()))
+-                });
++                let reused = views.cached_buffer(&view);
+                 let (alloc_at, twin_at, kept, buffer_range) = if let Some(hit) = reused {
+                     hit
+                 } else {
+@@ -3509,11 +3503,14 @@
+                             Some(alloc_at + 1)
+                         }
+                     };
+-                    if buffer_range.is_some() {
+-                        views.by_buf.insert(
+-                            view.clone(),
+-                            (alloc_at, twin_at, kept.clone(), buffer_range.clone()),
+-                        );
++                    if let Some(range) = &buffer_range {
++                        views.by_buf.insert(view.clone(), CachedBuffer {
++                            record: [words[1], words[2]],
++                            at: alloc_at,
++                            twin_at,
++                            kept: kept.clone(),
++                            range: range.clone(),
++                        });
+                     }
+                     (alloc_at, twin_at, kept, buffer_range)
+                 };
+@@ -7898,13 +7895,7 @@
+                     aborted = true;
+                     break;
+                 }
+-                let reused = views.by_buf.get(&view).and_then(|cached| {
+-                    cached
+-                        .3
+-                        .as_ref()
+-                        .is_none_or(|(s, _, _)| s.is_alive())
+-                        .then(|| (cached.0, cached.1, cached.2.clone(), cached.3.clone()))
+-                });
++                let reused = views.cached_buffer(&view);
+                 let (alloc_at, twin_at, kept, buffer_range) = if let Some(hit) = reused {
+                     hit
+                 } else {
+@@ -7942,11 +7933,14 @@
+                             Some(alloc_at + 1)
+                         }
+                     };
+-                    if buffer_range.is_some() {
+-                        views.by_buf.insert(
+-                            view.clone(),
+-                            (alloc_at, twin_at, kept.clone(), buffer_range.clone()),
+-                        );
++                    if let Some(range) = &buffer_range {
++                        views.by_buf.insert(view.clone(), CachedBuffer {
++                            record: [words[1], words[2]],
++                            at: alloc_at,
++                            twin_at,
++                            kept: kept.clone(),
++                            range: range.clone(),
++                        });
+                     }
+                     (alloc_at, twin_at, kept, buffer_range)
+                 };
+@@ -8048,6 +8042,14 @@
+     }
+ }
+ 
++struct CachedBuffer {
++    record: [u32; 2],
++    at: u32,
++    twin_at: Option<u32>,
++    kept: Kept,
++    range: BufRange,
++}
++
+ /// The descriptors a thread made in a heap the card does not see.
+ /// Persists across command lists (128-frame buckets); individual entries are
+ /// validated lock-free via `generation_matches`, `Shadow::is_alive`, and
+@@ -8060,12 +8062,11 @@
+     step: usize,
+     start: usize,
+     made: std::collections::HashMap<[u32; 3], ListView, std::hash::BuildHasherDefault<crate::host::AddressHash>>,
+-    /// Secondary buffer-view reuse cache so transient buffer views recreated with
+-    /// a new record generation reuse their CPU staging slot without re-running
+-    /// `CreateShaderResourceView` / `CreateUnorderedAccessView` + `twin_window`.
++    /// A secondary hit must still come from a live descriptor record.
++    /// A shadow can cover multiple resources and outlive one of them.
+     by_buf: std::collections::HashMap<
+         View,
+-        (u32, Option<u32>, Kept, Option<BufRange>),
++        CachedBuffer,
+         std::hash::BuildHasherDefault<super::ViewHash>,
+     >,
+ }
+@@ -8076,6 +8077,15 @@
+ 
+ impl ListViews {
+     const SLOTS: u32 = 65536;
++
++    fn cached_buffer(&self, view: &View) -> Option<(u32, Option<u32>, Kept, Option<BufRange>)> {
++        let cached = self.by_buf.get(view)?;
++        let [index, generation] = cached.record;
++        if !super::generation_matches(index, generation) || !cached.range.0.is_alive() {
++            return None;
++        }
++        Some((cached.at, cached.twin_at, cached.kept.clone(), Some(cached.range.clone())))
++    }
+ 
+     fn new() -> Option<ListViews> {
+         let host = host()?;
+diff --git a/crates/victory-gpu/src/descriptor.rs b/crates/victory-gpu/src/descriptor.rs
+--- a/crates/victory-gpu/src/descriptor.rs
++++ b/crates/victory-gpu/src/descriptor.rs
+@@ -2337,13 +2337,23 @@
+         let resource = 0x7777_0000usize as This;
+         create_srv(null, resource, std::ptr::null(), a);
+         assert_eq!(view(a), Some(View::Shader(0x7777_0000, None)));
++        #[cfg(windows)]
++        let [_, index, generation] = record_at(a).unwrap();
++        #[cfg(windows)]
++        assert!(generation_matches(index, generation));
+         forget(0x7777_0000);
+         assert_eq!(view(a), None, "stale after release");
++        #[cfg(windows)]
++        assert!(!generation_matches(index, generation));
+         create_srv(null, resource, std::ptr::null(), b);
+         assert_eq!(view(b), Some(View::Shader(0x7777_0000, None)));
+         // SAFETY: both slots are in `slots`.
+         let (old, new) = unsafe { (*(a as *const [u32; 3]), *(b as *const [u32; 3])) };
+         assert_ne!(old, new, "a new generation");
++        #[cfg(windows)]
++        assert!(generation_matches(new[1], new[2]));
++        #[cfg(windows)]
++        assert!(!generation_matches(old[1], old[2]));
+     }
+ 
+     /// The title places its shader-visible heap in its own memory
