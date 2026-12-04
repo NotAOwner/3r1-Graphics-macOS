@@ -1,0 +1,176 @@
+diff --git a/crates/victory-gpu/src/pipeline.rs b/crates/victory-gpu/src/pipeline.rs
+--- a/crates/victory-gpu/src/pipeline.rs
++++ b/crates/victory-gpu/src/pipeline.rs
+@@ -874,13 +874,17 @@
+ ) -> HRESULT {
+     tracing::trace!(?shaders, "pipeline state");
+     #[cfg(windows)]
++    let builder = of_builder(&shaders);
++    #[cfg(windows)]
+     let host = Arc::new(make::Pending::new(shaders.clone(), graphics));
+     #[cfg(windows)]
+     known::note(host.key(), &shaders, host.graphics.as_deref());
++    #[cfg(all(windows, feature = "diagnostics"))]
++    if builder && make::bvh_preflight_enabled() {
++        make::queue_bvh_preflight(&host);
++    }
+     #[cfg(windows)]
+     make::early(&host);
+-    #[cfg(windows)]
+-    let builder = of_builder(&shaders);
+     #[cfg(windows)]
+     if builder {
+         // Another stage: the group is looked at again at its next dispatch.
+diff --git a/crates/victory-gpu/src/pipeline/make.rs b/crates/victory-gpu/src/pipeline/make.rs
+--- a/crates/victory-gpu/src/pipeline/make.rs
++++ b/crates/victory-gpu/src/pipeline/make.rs
+@@ -43,6 +43,8 @@
+     /// on subsequent frames until [`Self::made`] is populated.
+     timed_out: AtomicBool,
+     made: OnceLock<Result<HostPipeline, Failure>>,
++    #[cfg(feature = "diagnostics")]
++    bvh_preflight: AtomicBool,
+     /// What identifies it across runs (shader containers and state), and
+     /// whether a draw or dispatch has requested it yet.
+     key: String,
+@@ -79,6 +81,8 @@
+             was_non_screen: AtomicBool::new(false),
+             timed_out: AtomicBool::new(false),
+             made: OnceLock::new(),
++            #[cfg(feature = "diagnostics")]
++            bvh_preflight: AtomicBool::new(false),
+             key: key.finalize().to_hex()[..32].to_owned(),
+             used: AtomicBool::new(false),
+         }
+@@ -93,6 +97,11 @@
+             let began = Instant::now();
+             let made = HostPipeline::new(&self.shaders, self.graphics.as_deref());
+             super::library::note_time(&self.key, began.elapsed().as_millis() as u64);
++            #[cfg(feature = "diagnostics")]
++            if self.bvh_preflight.load(Ordering::Relaxed) {
++                let (status, reason) = super::status::missing(Some(&made)).unwrap_or(("ready", ""));
++                tracing::info!(stage = %hashes(self), status, reason, "BVH pipeline preflight complete");
++            }
+             made
+         });
+         let (lock, done) = &DONE;
+@@ -112,6 +121,25 @@
+ pub(crate) fn hashes(p: &Pending) -> String {
+     let hashes: Vec<&str> = p.shaders.iter().map(|s| s.hash.as_str()).collect();
+     hashes.join("+")
++}
++
++/// Compiles builder pipelines independently of whether dispatch is allowed.
++#[cfg(feature = "diagnostics")]
++pub(super) fn bvh_preflight_enabled() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_PREFLIGHT").is_some_and(|v| v == "1"))
++}
++
++#[cfg(feature = "diagnostics")]
++pub(super) fn queue_bvh_preflight(pending: &Arc<Pending>) {
++    static SEEN: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
++    if SEEN.lock().unwrap_or_else(|e| e.into_inner())
++        .get_or_insert_with(Default::default).insert(pending.key.clone())
++    {
++        pending.bvh_preflight.store(true, Ordering::Relaxed);
++        tracing::info!(stage = %hashes(pending), "BVH pipeline preflight queued");
++        start(pending, EARLY);
++    }
+ }
+ 
+ /// Signalled whenever a worker has made a pipeline.
+diff --git a/crates/victory-gpu/src/draw.rs b/crates/victory-gpu/src/draw.rs
+--- a/crates/victory-gpu/src/draw.rs
++++ b/crates/victory-gpu/src/draw.rs
+@@ -5008,7 +5008,7 @@
+     pub(crate) fn execute_indirect(
+         &mut self,
+         list: &HostList,
+-        (kind, stride, max): (u32, u32, u32),
++        signature: (u32, u32, u32),
+         arguments: u64,
+         count: Option<u64>,
+     ) -> bool {
+@@ -5019,10 +5019,25 @@
+             crate::pipeline::note_drop(self.pipeline as This);
+             return false;
+         }
+-        if crate::pipeline::is_builder(self.pipeline as This) && !crate::pipeline::builder_runs() {
++        let builder = crate::pipeline::is_builder(self.pipeline as This);
++        if builder && !crate::pipeline::builder_runs() {
+             self.mark_skipped_tables();
+             return false;
+         }
++        let ran = self.execute_indirect_host(list, signature, arguments, count);
++        if builder && !ran {
++            crate::pipeline::builder_rests("one of its indirect dispatches could not be recorded");
++        }
++        ran
++    }
++
++    fn execute_indirect_host(
++        &mut self,
++        list: &HostList,
++        (kind, stride, max): (u32, u32, u32),
++        arguments: u64,
++        count: Option<u64>,
++    ) -> bool {
+         const DRAW: u32 = 0;
+         const INDEXED: u32 = 1;
+         const DISPATCH: u32 = 2;
+diff --git a/crates/victory-gpu/src/memory.rs b/crates/victory-gpu/src/memory.rs
+--- a/crates/victory-gpu/src/memory.rs
++++ b/crates/victory-gpu/src/memory.rs
+@@ -888,6 +888,13 @@
+     changed
+ }
+ 
++/// Keep write opening and buffer readback in different command-list
++/// namespaces. Masking to 31 dword bits aliases addresses 8 GiB apart.
++fn builder_write_key(address: u64, readback: bool) -> usize {
++    let namespace = (1 + usize::from(readback)) << 62;
++    namespace | (address >> 2) as usize
++}
++
+ /// Before a draw whose shader reads title memory by address: what its
+ /// root arguments name is made ready (`addresses`: its root views, of them
+ /// `written` those it writes; `constants`: its root constants, see the
+@@ -986,11 +993,11 @@
+             });
+             m.bring_up(list);
+         }
+-        if builds && written.contains(&at) && list.first_use(usize::MAX - (4 << 33) - (at >> 2 & 0x7FFF_FFFF) as usize) {
++        if builds && written.contains(&at) && list.first_use(builder_write_key(at, false)) {
+             if let Some((start, len)) = crate::shadow::in_buffer(at, 1)
+                 && len <= BACK
+                 && use_ == (Use::Builds { back: true })
+-                && list.first_use(usize::MAX - (5 << 33) - (start >> 2 & 0x7FFF_FFFF) as usize)
++                && list.first_use(builder_write_key(start, true))
+             {
+                 m.small(list, start, len);
+             }
+@@ -1303,3 +1310,23 @@
+         assert_eq!(packed_len(header(0x8102_0006, 1 << 21)), None);
+     }
+ }
++
++
++#[cfg(test)]
++mod builder_write_tests {
++    use super::*;
++
++    #[test]
++    fn small_buffer_readbacks_at_different_high_addresses_are_independent() {
++        let a = 0x1_0000_0040;
++        let b = a + (8 << 30);
++        let mut keys = std::collections::HashSet::new();
++        for address in [a, b] {
++            for readback in [false, true] {
++                assert!(keys.insert(builder_write_key(address, readback)));
++                assert!(!keys.insert(builder_write_key(address, readback)));
++            }
++        }
++        assert!(keys.insert(builder_write_key(a + 4, true)));
++    }
++}
