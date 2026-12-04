@@ -270,3 +270,204 @@ run("PARALLEL_MIXED",
     groups: groups)
 
 print("===== WAVE 13.2 VALIDATION PASS =====")
+
+// WAVE_13_3_QUEUE
+
+let producerSource = """
+#include <metal_stdlib>
+using namespace metal;
+
+kernel void produce(
+    device atomic_uint *counters [[buffer(0)]],
+    device ulong *operations [[buffer(1)]],
+    device uint *tickets [[buffer(2)]],
+    constant uint &addresses [[buffer(3)]],
+    constant uint &perAddress [[buffer(4)]],
+    uint id [[thread_position_in_grid]]
+) {
+    if (id >= addresses * perAddress) return;
+
+    uint address = id % addresses;
+
+    uint ticket = atomic_fetch_add_explicit(
+        counters + address,
+        1u,
+        memory_order_relaxed
+    );
+
+    if (ticket >= perAddress) return;
+
+    uint slot = address * perAddress + ticket;
+
+    operations[slot * 3] = 0;
+    operations[slot * 3 + 1] = 1;
+    operations[slot * 3 + 2] = 0;
+
+    tickets[id] = slot;
+}
+"""
+
+let producerLibrary = try gpu.makeLibrary(
+    source: producerSource,
+    options: nil
+)
+
+let producerPipeline = try gpu.makeComputePipelineState(
+    function: producerLibrary.makeFunction(name: "produce")!
+)
+
+func queueTest(_ name: String,
+               addresses: Int,
+               perAddress: Int) {
+
+    let total = addresses * perAddress
+
+    let counters = buffer(
+        [UInt32](repeating: 0, count: addresses)
+    )
+
+    let records = gpu.makeBuffer(
+        length: total * 24,
+        options: .storageModeShared
+    )!
+
+    let tickets = gpu.makeBuffer(
+        length: total * 4,
+        options: .storageModeShared
+    )!
+
+    memset(tickets.contents(), 0xFF, total * 4)
+
+    var a = UInt32(addresses)
+    var p = UInt32(perAddress)
+
+    let producer = queue.makeCommandBuffer()!
+    let enc = producer.makeComputeCommandEncoder()!
+
+    enc.setComputePipelineState(producerPipeline)
+    enc.setBuffer(counters, offset: 0, index: 0)
+    enc.setBuffer(records, offset: 0, index: 1)
+    enc.setBuffer(tickets, offset: 0, index: 2)
+    enc.setBytes(&a, length: 4, index: 3)
+    enc.setBytes(&p, length: 4, index: 4)
+
+    enc.dispatchThreads(
+        MTLSize(width: total, height: 1, depth: 1),
+        threadsPerThreadgroup:
+            MTLSize(width: 32, height: 1, depth: 1)
+    )
+
+    enc.endEncoding()
+    producer.commit()
+    producer.waitUntilCompleted()
+
+    precondition(producer.status == .completed)
+
+    let counterValues = counters.contents()
+        .bindMemory(to: UInt32.self, capacity: addresses)
+
+    for i in 0..<addresses {
+        precondition(counterValues[i] == p)
+    }
+
+    let ticketValues = tickets.contents()
+        .bindMemory(to: UInt32.self, capacity: total)
+
+    var seen = [Bool](repeating: false, count: total)
+
+    for i in 0..<total {
+        let slot = Int(ticketValues[i])
+        precondition(slot < total)
+        precondition(!seen[slot])
+        precondition(slot / perAddress == i % addresses)
+        seen[slot] = true
+    }
+
+    let start: UInt64 = 0xFFFFFFFF
+
+    let input = buffer(
+        [UInt64](repeating: start, count: addresses)
+    )
+
+    let offsets = buffer(
+        (0...addresses).map {
+            UInt32($0 * perAddress)
+        }
+    )
+
+    let previous = gpu.makeBuffer(
+        length: total * 8,
+        options: .storageModeShared
+    )!
+
+    let results = gpu.makeBuffer(
+        length: addresses * 8,
+        options: .storageModeShared
+    )!
+
+    let consumer = queue.makeCommandBuffer()!
+    let consume = consumer.makeComputeCommandEncoder()!
+
+    consume.setComputePipelineState(pipeline)
+    consume.setBuffer(input, offset: 0, index: 0)
+    consume.setBuffer(offsets, offset: 0, index: 1)
+    consume.setBuffer(records, offset: 0, index: 2)
+    consume.setBuffer(previous, offset: 0, index: 3)
+    consume.setBuffer(results, offset: 0, index: 4)
+    consume.setBytes(&a, length: 4, index: 5)
+
+    consume.dispatchThreads(
+        MTLSize(width: addresses, height: 1, depth: 1),
+        threadsPerThreadgroup:
+            MTLSize(width: 32, height: 1, depth: 1)
+    )
+
+    consume.endEncoding()
+    consumer.commit()
+    consumer.waitUntilCompleted()
+
+    precondition(consumer.status == .completed)
+
+    let old = previous.contents()
+        .bindMemory(to: UInt64.self, capacity: total)
+
+    let final = results.contents()
+        .bindMemory(to: UInt64.self, capacity: addresses)
+
+    for i in 0..<total {
+        precondition(
+            old[i] == start + UInt64(i % perAddress)
+        )
+    }
+
+    for i in 0..<addresses {
+        precondition(
+            final[i] == start + UInt64(perAddress)
+        )
+    }
+
+    let producerMs = (
+        producer.gpuEndTime - producer.gpuStartTime
+    ) * 1000
+
+    let consumerMs = (
+        consumer.gpuEndTime - consumer.gpuStartTime
+    ) * 1000
+
+    print(name, "PASS")
+    print("Operations:", total)
+    print("Producer GPU ms:", producerMs)
+    print("Consumer GPU ms:", consumerMs)
+}
+
+print("===== WAVE 13.3 GPU QUEUE =====")
+
+queueTest("SAME_ADDRESS_CONTENTION",
+          addresses: 1,
+          perAddress: 65536)
+
+queueTest("MULTI_ADDRESS_CONTENTION",
+          addresses: 1024,
+          perAddress: 1024)
+
+print("===== WAVE 13.3 VALIDATION PASS =====")
