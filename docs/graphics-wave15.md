@@ -119,8 +119,8 @@ fence order passed their focused tests.
 The existing `views_are_made_beside_the_heap_and_copied_in` test failed on
 both Wave 14.1 and Wave 15.1 in the same backend. Both direct reads of
 opaque CPU descriptor storage returned `None`. This comparison establishes
-the fixture failure precedes Wave 15.1 and leaves byte-level equivalence
-of that staging path unresolved.
+the fixture failure precedes Wave 15.1. Wave 15.1.6 replaces the direct
+reads with a shader readback through the D3D12 API.
 
 The exact test stack can be built with Rust 1.98.1 using
 `cargo test --release --no-run --locked --offline --target x86_64-pc-windows-gnu -p victory-gpu --lib --features diagnostics`.
@@ -131,3 +131,13 @@ scratch data and cache paths, and set `VICTORY_REQUIRE_TEST_GPU=1`,
 require the printed descriptor mirror and texture readback markers.
 The installed runtime was neither rebuilt nor used to launch the game.
 No gameplay FPS was measured.
+
+## 15.1.6 · Staged descriptor readback
+
+The legacy fixture treated a CPU descriptor handle as addressable memory.
+The replacement retains the thread-local staging checks, dispatches an
+original compute shader through the staged buffer view, and checks the
+expected word at byte offset 64. It then replaces the same view with a
+null descriptor and checks a zero readback. D3DMetal 4.0b3 returned the
+expected word and zero. All seven focused tests passed on this candidate.
+DXC was loaded from the existing runtime DLL path. [Microsoft descriptor handle contract](https://learn.microsoft.com/en-us/windows/win32/direct3d12/creating-descriptor-heaps#descriptor-handles)

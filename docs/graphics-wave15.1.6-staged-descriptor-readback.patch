@@ -1,0 +1,93 @@
+diff --git a/crates/victory-gpu/src/descriptor/host.rs b/crates/victory-gpu/src/descriptor/host.rs
+--- a/crates/victory-gpu/src/descriptor/host.rs
++++ b/crates/victory-gpu/src/descriptor/host.rs
+@@ -6688,35 +6688,72 @@
+         assert_eq!(twin_window(u32s, 1, 10, 0, false, 4), None);
+     }
+ 
+-    /// What a slot is made as is made beside the heap and copied in whole: the
+-    /// slot's descriptor is the one the view has, and each thread makes its
+-    /// own.
++    /// Staged host descriptors are observable through GPU reads. CPU handles
++    /// are opaque, including on backends where a handle fits in a pointer.
+     #[test]
+     fn views_are_made_beside_the_heap_and_copied_in() {
+         let Some(host) = host() else {
+-            return; // no host GPU here
+-        };
+-        let Some(heap) = HostHeap::new(false, 4) else {
++            assert!(std::env::var_os("VICTORY_REQUIRE_TEST_GPU").is_none(), "no D3D12 host device");
+             return;
+         };
+-        let (Some(a), Some(b)) = (staged(false, 0), staged(false, 1)) else {
+-            return;
+-        };
++        let heap = HostHeap::new(false, 4).expect("host view heap");
++        let a = staged(false, 0).expect("first staging slot");
++        let b = staged(false, 1).expect("second staging slot");
+         assert_ne!(a.ptr, b.ptr);
+         assert_ne!(Some(a.ptr), std::thread::spawn(|| staged(false, 0).map(|h| h.ptr)).join().unwrap());
+-        let (buffer, _) = host.shared_buffer(1 << 16).unwrap();
+-        let index = heap.dynamic(1).unwrap();
+-        let bytes = |at: D3D12_CPU_DESCRIPTOR_HANDLE| {
+-            let mut bytes = [0u8; 32];
+-            crate::host::read_into(at.ptr as *const u8, &mut bytes).then_some(bytes)
++
++        const READ_VIEW: &str = r#"
++            #define RS "DescriptorTable(SRV(t0)), UAV(u0)"
++            ByteAddressBuffer input : register(t0);
++            RWByteAddressBuffer output : register(u0);
++            [RootSignature(RS)]
++            [numthreads(1, 1, 1)]
++            void main() { output.Store(0, input.Load(0)); }
++        "#;
++        let code = crate::host::compile(READ_VIEW, windows::core::s!("main"), windows::core::s!("cs_5_1"))
++            .expect("compile descriptor readback shader");
++        // SAFETY: the compiled shader carries its root signature. The descriptor
++        // borrows the live root and shader bytes for the creation call.
++        let (root, pso) = unsafe {
++            let root: ID3D12RootSignature = host.device.CreateRootSignature(0, &code).unwrap();
++            let pso: ID3D12PipelineState = host.device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
++                pRootSignature: std::mem::transmute_copy(&root),
++                CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
++                ..Default::default()
++            }).unwrap();
++            (root, pso)
++        };
++        let (buffer, contents) = host.shared_buffer(4096).expect("shared input");
++        let (output, result) = host.shared_buffer(256).expect("shared output");
++        let index = heap.dynamic(1).expect("dynamic descriptor slot");
++        let expected = 0x3412_7856u32;
++        // SAFETY: both mapped buffers are live and 64..68 is in bounds.
++        unsafe { contents.add(64).cast::<u32>().write(expected) };
++        let read = || {
++            let list = host.new_list().expect("host command list");
++            // SAFETY: the list is open, the bound descriptors and resources
++            // stay live, and the mapped output has space for one word.
++            unsafe {
++                result.cast::<u32>().write(u32::MAX);
++                list.list.SetDescriptorHeaps(&[Some(heap.heap.clone())]);
++                list.list.SetComputeRootSignature(&root);
++                list.list.SetPipelineState(&pso);
++                list.list.SetComputeRootDescriptorTable(0, heap.gpu_handle(index));
++                list.list.SetComputeRootUnorderedAccessView(1, output.GetGPUVirtualAddress());
++                list.list.Dispatch(1, 1, 1);
++            }
++            list.close();
++            host.execute(&[&list]);
++            // SAFETY: execute has waited for this dispatch to finish.
++            unsafe { result.cast::<u32>().read() }
+         };
+         heap.raw_at(index, &buffer, 64, 1024);
+-        let (slot, beside) = (bytes(heap.cpu(index)), bytes(staged(false, 0).unwrap()));
+-        assert_eq!(slot, beside, "copied as it was made");
++        assert_eq!(read(), expected, "the copied view reads at byte offset 64");
+         heap.null_raw_at(index);
+-        assert_ne!(bytes(heap.cpu(index)), slot, "another view since");
++        assert_eq!(read(), 0, "the same slot reads zero after clearing");
+         // SAFETY: a plain query.
+         assert!(unsafe { host.device.GetDeviceRemovedReason() }.is_ok());
++        eprintln!("synthetic staged descriptor: byte-offset readback and null matched");
+     }
+ 
+     #[test]
