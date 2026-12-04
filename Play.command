@@ -281,31 +281,21 @@ if [ -n "$FAST_SERVER" ]; then
         FAST_SERVER="$fast_copy/bin/wineserver"
         printf 'FastWine NLS: isolated copy ready.\n' | tee -a "$log"
     fi
-    # lsof can miss a running FastWine executable on macOS. Match the exact
-    # executable path and current UID instead of matching a process name.
-    fastwine_running() {
-        /bin/ps -axww -o uid=,comm= | /usr/bin/awk -v uid="$(id -u)" -v path="$FAST_SERVER" '
-            $1 == uid {
-                sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "")
-                if ($0 == path) found=1
-            }
-            END { exit !found }'
-    }
-    # Start the patched server before the bottle loads a Windows process.
-    if ! fastwine_running; then
-        "$WINE" --bottle "$BOTTLE" --no-update --ux-app "$FAST_SERVER" -p >> "$log" 2>&1 < /dev/null &
-        for attempt in 1 2 3 4 5 6 7 8 9 10; do
-            fastwine_running && break
-            sleep 1
-        done
+    # Start the server directly in this prefix before CrossOver can start its bundled server.
+    # WINESERVER keeps Wine on the same executable if the server times out before a client connects.
+    export WINESERVER="$FAST_SERVER"
+    fastwine_status=0
+    "$WINESERVER" -p10 >> "$log" 2>&1 || fastwine_status=$?
+    if [ "$fastwine_status" -eq 2 ]; then
+        fail "La bottle '$BOTTLE' ha già un wineserver attivo. Chiudi i programmi della bottle e riprova. Log: $log"
     fi
-    if ! fastwine_running; then
+    if [ "$fastwine_status" -ne 0 ]; then
         if /usr/bin/grep -Fq 'failed to load l_intl.nls' "$log"; then
-            fail "FastWine non trova i dati NLS. Verifica ../share/wine/nls/l_intl.nls rispetto al suo binario e il collegamento share/wine verso il CrossOver selezionato. Log: $log"
+            fail "FastWine non trova i dati NLS. Verifica ../share/wine/nls/l_intl.nls rispetto al suo binario. Log: $log"
         fi
-        fail "FastWine non rilevato. Chiudi i programmi nella bottle e controlla il log: $log"
+        fail "Avvio FastWine fallito nella bottle '$BOTTLE'. Log: $log"
     fi
-    printf 'FastWine executable process detected (path + UID).\n'
+    printf 'FastWine avviato nella bottle %s.\n' "$BOTTLE"
 fi
 
 cd "$BIN"

@@ -218,6 +218,40 @@ class TestGptkOverlay(unittest.TestCase):
             check(("bash", str(PLAY_COMMAND), "--check"), "rilevato 3.0")
 
     @unittest.skipUnless(
+        Path("/usr/bin/shasum").is_file() and Path("/usr/libexec/PlistBuddy").is_file(),
+        "macOS tools required for FastWine preflight",
+    )
+    def test_fastwine_starts_in_selected_prefix_and_stops_on_existing_server(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fastwine prefix test ") as tmp:
+            root = Path(tmp)
+            _, state, cx_root, _, env_dump, env = _setup_mock_env(root)
+            _write_plist(cx_root.parent.parent / "Info.plist", "26.3")
+            nls = root / "FastWine" / "share" / "wine" / "nls"
+            nls.mkdir(parents=True)
+            (nls / "l_intl.nls").touch()
+            server = root / "FastWine" / "bin" / "wineserver"
+            server.parent.mkdir()
+            server.write_text(
+                "#!/bin/sh\n"
+                'printf "%s\\n" "$WINEPREFIX" "$WINESERVER" "$1"\n'
+                "exit 2\n",
+                encoding="utf-8",
+            )
+            server.chmod(0o700)
+
+            result = subprocess.run(
+                ["bash", str(PLAY_COMMAND), "--fast-server", str(server)],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("ha già un wineserver attivo", result.stderr)
+            self.assertFalse(env_dump.exists())
+            log = next((state / "logs").glob("graphics-v5-*")).read_text(encoding="utf-8")
+            self.assertIn(str(Path(env["GRAPHICS_V5_BOTTLES"]) / "GraphicsV5"), log)
+            self.assertIn(str(server), log)
+            self.assertIn("-p10", log)
+
+    @unittest.skipUnless(
         Path("/usr/bin/caffeinate").is_file()
         and Path("/usr/bin/shasum").is_file()
         and Path("/usr/libexec/PlistBuddy").is_file(),

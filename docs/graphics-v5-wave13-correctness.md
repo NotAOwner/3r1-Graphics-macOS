@@ -23,6 +23,12 @@ The local build log records a Windows x64 release build in 56.70 s with 11 warni
 
 The local baseline contains memory telemetry and a retirement queue. It also removes the #43 texture override and changes descriptor synchronization, staging and shadow tracking. The local Wave 13 patch omits the RGBA8 upload guard because its target function is absent. Those local patches remain outside the public setup chain pending focused integration and GPU validation. The verification reconstructed the source and checked the existing executable hash. Binary reproducibility, visual correctness and gameplay FPS still need measurement.
 
+### December 4 M1 Max measurements
+
+CrossOver 26.3, D3DMetal 4.0b3 and FastWine rebuilt from the CodeWeavers 26.3.0 source and the pinned VIctory RBTree patch. The game used Series S, 1920 × 1080 source output, 0.50 render scale, 70% texture budget, TAA2U and an uncapped Present interval. The patched wineserver started in the same Wine prefix as the title. The shared socket was verified on the host.
+
+Nine telemetry windows exceeded 1,000 draws per frame. Their median was 8.0 host presents/s (5.4–8.7 range) and 124.3 ms per present (115.3–186.4 ms range). The median preparation time was 16.6 ms per present. The median dropped draw count for missing host pipelines was 1,337 per frame. These windows were interleaved with low-draw loading and menu windows. They provide a pipeline correctness target. Continuous input, unique game frames, visual parity and a matched benchmark remain open.
+
 ## Required gates
 
 1. Apply the complete five-patch chain against the pinned upstream, compile Windows Rust runtime and run targeted GPU tests on a real Apple Silicon host.
