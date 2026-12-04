@@ -26,6 +26,16 @@ Apple Silicon · CrossOver · D3DMetal</p>
 
 3r1 MetalBridge è un progetto indipendente di ricerca sulla compatibilità e sulle prestazioni di una copia Xbox Series autorizzata e compatibile di GTA VI su Apple Silicon, tramite un runtime upstream a revisione fissata, CrossOver e D3DMetal (vedi architettura e crediti). Non è un porting nativo né una versione ufficiale del gioco. Non distribuisce dati di gioco, eseguibili proprietari o chiavi.
 
+## Risultati in breve
+
+| Hardware e profilo | Risultato riportato |
+| --- | --- |
+| M1 Max · 32 GB · Wave 15.1.7 | 8,77 FPS visibili, campione breve |
+| M5 Pro · 64 GB · Wave 10 | 41,3 FPS a regime, test del contributore |
+| Graphics V5 · M1 Max | 29 min 44 s di telemetria del mondo; 7,2 FPS mediani |
+
+Questi risultati non dimostrano 30 FPS sostenuti su M1 Max o compatibilità completa. La CI non certifica la giocabilità. [MetalWatch VI](https://metalwatch-vi.github.io/) è una valutazione esterna, non un benchmark del progetto.
+
 ## Stato attuale · Wave 15.1
 
 Graphics V5 è il profilo di riferimento. Wave 13 e Wave 14.1 sono profili opzionali su `main`. Wave 15.1 è in revisione nel [PR #48](https://github.com/fabriziodee/3r1-MetalBridge/pull/48).
