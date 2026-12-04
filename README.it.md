@@ -1,7 +1,7 @@
 <h1 align="center">3r1 MetalBridge</h1>
 
 <p align="center"><strong>Compatibilità grafica e ottimizzazione delle prestazioni su Apple Silicon</strong><br>
-VIctory · CrossOver · D3DMetal</p>
+Apple Silicon · CrossOver · D3DMetal</p>
 
 <p align="center">
   <a href="#requisiti-e-avvio-rapido"><img src="https://img.shields.io/badge/Platform-Apple%20Silicon-374151?style=flat-square" alt="Platform: Apple Silicon"></a>
@@ -24,7 +24,7 @@ VIctory · CrossOver · D3DMetal</p>
 
 ## Panoramica
 
-3r1 MetalBridge (già 3r1 Graphics macOS e Leonida-macOS) è un progetto indipendente di ricerca sulla compatibilità e sulle prestazioni di una copia Xbox Series autorizzata e compatibile di GTA VI, tramite VIctory, CrossOver e D3DMetal. Non è un porting nativo né una versione ufficiale del gioco. Non distribuisce dati di gioco, eseguibili proprietari o chiavi.
+3r1 MetalBridge è un progetto indipendente di ricerca sulla compatibilità e sulle prestazioni di una copia Xbox Series autorizzata e compatibile di GTA VI su Apple Silicon, tramite un runtime upstream a revisione fissata, CrossOver e D3DMetal (vedi architettura e crediti). Non è un porting nativo né una versione ufficiale del gioco. Non distribuisce dati di gioco, eseguibili proprietari o chiavi.
 
 ## Aggiornamento pubblico — 4 dicembre 2026
 
@@ -155,8 +155,8 @@ Il profilo usa l'upscaler VIctory; MetalFX interno è disattivato. Il setup regi
 | Installazione e troubleshooting | [Italiano](docs/graphics-v5-tutorial.it.md) / [English](docs/graphics-v5-tutorial.md) |
 | Checkpoint Graphics V5 | [Misure, patch e limiti](docs/graphics-v5-checkpoint.md) |
 | Manifest e riproducibilità del runtime | [Controllo facoltativo, in inglese](docs/graphics-v5-reproducible-build.md) |
-| Storico Leonida | [README originale archiviato](README.leonida-archive.md) |
-| Smoke test e contributi | [Test VIctory](docs/victory-macos.md) / [Contribuire](CONTRIBUTING.md) |
+| Storico del progetto | [README originale archiviato](README.leonida-archive.md) |
+| Smoke test e contributi | [Test del runtime](docs/victory-macos.md) / [Contribuire](CONTRIBUTING.md) |
 | Upstream e crediti | [README upstream](README.upstream.md) |
 | Issue e CI | [Issues](https://github.com/fabriziodee/3r1-MetalBridge/issues) / [Actions](https://github.com/fabriziodee/3r1-MetalBridge/actions) |
 
