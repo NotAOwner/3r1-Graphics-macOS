@@ -4,6 +4,26 @@ fail() {
     exit 1
 }
 
+# Discover a consolidated local layout only without explicit path overrides.
+GRAPHICS_REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GRAPHICS_LOCAL_RUNTIME="$GRAPHICS_REPO_ROOT/work/runtime"
+if [ -z "${GRAPHICS_V5_HOME:-}" ] &&
+   [ -z "${GRAPHICS_V5_BOTTLES:-}" ] &&
+   [ -z "${GRAPHICS_V5_CROSSOVER_APP:-}" ] &&
+   { [ -d "$GRAPHICS_LOCAL_RUNTIME/profile-macos-perf-wave13" ] ||
+     [ -d "$GRAPHICS_LOCAL_RUNTIME/profile-macos-perf-wave14" ]; }; then
+    GRAPHICS_V5_HOME="$GRAPHICS_LOCAL_RUNTIME/profile"
+    if [ -d "$GRAPHICS_LOCAL_RUNTIME/bottles" ]; then
+        GRAPHICS_V5_BOTTLES="$GRAPHICS_LOCAL_RUNTIME/bottles"
+    fi
+    if [ -d "$GRAPHICS_LOCAL_RUNTIME/CrossOver-GPTK4.app" ]; then
+        GRAPHICS_V5_CROSSOVER_APP="$GRAPHICS_LOCAL_RUNTIME/CrossOver-GPTK4.app"
+    fi
+    if [ -x "$GRAPHICS_LOCAL_RUNTIME/fastwine/bin/wineserver" ]; then
+        export GRAPHICS_V5_FAST_SERVER=${GRAPHICS_V5_FAST_SERVER:-"$GRAPHICS_LOCAL_RUNTIME/fastwine/bin/wineserver"}
+    fi
+fi
+
 STATE=${GRAPHICS_V5_HOME:-"$HOME/Library/Application Support/3r1/Graphics-V5"}
 BOTTLES=${GRAPHICS_V5_BOTTLES:-"$HOME/Library/Application Support/CrossOver/Bottles"}
 if [ -n "${GRAPHICS_V5_CROSSOVER_APP:-}" ]; then
