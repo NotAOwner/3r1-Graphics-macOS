@@ -83,6 +83,8 @@ bash Play.command
 
 Setup builds the runtime and saves your paths. Use Play.command for subsequent sessions. Game files remain in their original location; cache and logs stay local. FastWine is optional.
 
+**Fresh-build availability (December 5, 2026):** The pinned upstream source is currently reported unavailable ([issue #51](https://github.com/fabriziodee/3r1-MetalBridge/issues/51)). A clean runtime build is not currently verified. Existing installed-runtime integrity checks are unchanged; they are not evidence of fresh-build reproducibility. No replacement source or revision has been approved. Do not redistribute takedown-affected material, proprietary game files, executables or keys. Game-independent research and synthetic tests remain separate from this runtime dependency.
+
 Use `--require-gptk4` with Setup.command to save the GPTK 4 requirement for later launches. The same option works with Play.command for a single run. The launcher checks the selected D3DMetal version and required library files. `Play.command --wave13 --require-gptk4 --check` also reports whether FastWine is configured.
 
 ## Graphics V5 architecture and profile
