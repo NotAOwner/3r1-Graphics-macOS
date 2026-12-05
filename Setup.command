@@ -90,7 +90,17 @@ else
     build=$(mktemp -d "$STATE/build.XXXXXXXX")
     printf 'Build e log: %s\n' "$build"
     git -C "$build" init --quiet
-    git -C "$build" fetch --quiet --depth=1 -- "$SOURCE_REPO" "$PIN"
+    if ! git -C "$build" fetch --quiet --depth=1 -- "$SOURCE_REPO" "$PIN"; then
+        printf 'Revisione upstream richiesta: %s\n' "$PIN" >&2
+        printf 'Required upstream revision: %s\n' "$PIN" >&2
+        if [ "$SOURCE_REPO" = "$UPSTREAM" ]; then
+            printf 'Il setup da zero dipende dalla disponibilità della sorgente upstream.\n' >&2
+            printf 'Fresh setup requires the pinned upstream source to be available.\n' >&2
+        fi
+        printf 'Nessuna revisione alternativa selezionata; nessun runtime installato o modificato da questa build.\n' >&2
+        printf 'No alternate revision selected; no runtime installed or modified by this build.\n' >&2
+        fail 'Fetch della revisione richiesta non riuscito / required source fetch failed. See issue #51.'
+    fi
     git -C "$build" checkout --quiet --detach "$PIN"
     # Apply in order: later patches may depend on earlier changes.
     for patch in $PATCHES; do
