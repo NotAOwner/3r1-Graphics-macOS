@@ -38,7 +38,7 @@ These results do not establish sustained 30 FPS on M1 Max or full compatibility.
 
 ## Current status · Wave 15.1
 
-Graphics V5 is the reference profile. Wave 13 and Wave 14.1 are opt-in profiles on `main`. Wave 15.1 is under review in [PR #48](https://github.com/fabriziodee/3r1-MetalBridge/pull/48).
+Graphics V5 is the reference profile. Wave 13 and Wave 14.1 are opt-in profiles on `main`. Wave 15.1 is integrated on `main` as an experimental opt-in profile via [PR #48](https://github.com/fabriziodee/3r1-MetalBridge/pull/48). Wave 16 remains a draft in [PR #54](https://github.com/fabriziodee/3r1-MetalBridge/pull/54); its native execution core is not yet a validated gameplay path.
 
 | Profile | Status |
 | --- | --- |
