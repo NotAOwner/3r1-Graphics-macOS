@@ -237,3 +237,13 @@ Use `Setup.command --wave14` and `Play.command --wave14` to build and use the is
 - Sustained 30 real gameplay FPS remains a validation target.
 
 </details>
+
+## Support Development
+
+If you appreciate our work on Metal graphics engineering, Apple Silicon optimization and open-source research, consider supporting our development.
+
+Your support helps fund hardware testing, performance research and continued development.
+
+[![Support via PayPal](https://img.shields.io/badge/Support%20via-PayPal-0070BA?style=flat-square&logo=paypal&logoColor=white)](https://paypal.me/fabri115i)
+
+All contributions are voluntary and greatly appreciated.
