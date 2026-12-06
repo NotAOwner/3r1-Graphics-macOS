@@ -1,4 +1,19 @@
-# macOS roadmap
+# Engineering roadmap
+
+Updated 2026-12-06 — Wave 15.1 public baseline.
+
+| Gate | State | Exit evidence |
+| --- | --- | --- |
+| P0 — source reproducibility | Blocked on reported upstream availability | Authorized dependencies, pinned revisions and clean build; issue #51 |
+| P1 — Wave 15.1 | Experimental, merged in PR #48 | Matched physical GPU correctness, descriptor lifetimes, BVH size and copy validation |
+| P2 — Wave 16 | Draft PR #54 | Native execution core validated separately; no gameplay claim |
+| P3 — stability and memory | Open | Repeated story-route tests, 60 min at 8 median FPS, visual checks and pressure counters |
+| P4 — performance | Open | Matched 10, 15, 20 and 30 sustained real FPS on M1 Max |
+| P5 — scaling | Research | Independent hardware tests; 60 FPS aspirational |
+
+Preserve Graphics V5 and existing profiles. Use [progress](PROGRESS.md) and [Wave 15 notes](docs/graphics-wave15.md) for evidence. Do not equate hosted CI or synthetic checks with gameplay.
+
+## Earlier research gates
 
 ## Wave 14.1 validation — 4 December 2026
 

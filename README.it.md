@@ -4,9 +4,10 @@
 Apple Silicon · CrossOver · D3DMetal</p>
 
 <p align="center">
-  <a href="#requisiti-e-avvio-rapido"><img src="https://img.shields.io/badge/Platform-Apple%20Silicon-374151?style=flat-square" alt="Platform: Apple Silicon"></a>
+  <a href="#requisiti-e-disponibilità"><img src="https://img.shields.io/badge/Platform-Apple%20Silicon-374151?style=flat-square" alt="Platform: Apple Silicon"></a>
   <a href="https://github.com/fabriziodee/3r1-MetalBridge/pull/48"><img src="https://img.shields.io/badge/Preview-Wave%2015.1-2563eb?style=flat-square" alt="Wave 15.1 preview"></a>
   <a href="ROADMAP.md"><img src="https://img.shields.io/badge/Status-Experimental-b45309?style=flat-square" alt="Status: Experimental"></a>
+  <a href="https://paypal.me/fabri115i"><img src="https://img.shields.io/badge/Support%20via-PayPal-0070BA?style=flat-square&amp;logo=paypal&amp;logoColor=white" alt="Support via PayPal"></a>
 </p>
 <p align="center">
 <a href="https://github.com/fabriziodee/3r1-MetalBridge/actions/workflows/ci.yml"><img src="https://github.com/fabriziodee/3r1-MetalBridge/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a> <a href="https://github.com/fabriziodee/3r1-MetalBridge/actions/workflows/no-game-data.yml"><img src="https://github.com/fabriziodee/3r1-MetalBridge/actions/workflows/no-game-data.yml/badge.svg?branch=main" alt="No Game Data"></a> <a href="https://github.com/fabriziodee/3r1-MetalBridge/stargazers"><img src="https://img.shields.io/github/stars/fabriziodee/3r1-MetalBridge?style=flat-square&color=64748b" alt="GitHub stars"></a>
@@ -22,115 +23,58 @@ Apple Silicon · CrossOver · D3DMetal</p>
 >
 > Consulta la [politica di sicurezza](SECURITY.md).
 
-## Panoramica
+## Wave 15.1 — Stato del progetto · 6 dicembre 2026
 
-3r1 MetalBridge è un progetto indipendente di ricerca sulla compatibilità e sulle prestazioni di una copia Xbox Series autorizzata e compatibile di GTA VI su Apple Silicon, tramite un runtime upstream a revisione fissata, CrossOver e D3DMetal (vedi architettura e crediti). Non è un porting nativo né una versione ufficiale del gioco. Non distribuisce dati di gioco, eseguibili proprietari o chiavi.
+MetalBridge è un progetto sperimentale di compatibilità grafica su Apple Silicon mediante CrossOver e D3DMetal, distinto da un port nativo. Il profilo Graphics V5 resta il riferimento; Wave 13, 14.1 e 15.1 sono profili sperimentali su main ([PR #48](https://github.com/fabriziodee/3r1-MetalBridge/pull/48)). Wave 16 è in bozza ([PR #54](https://github.com/fabriziodee/3r1-MetalBridge/pull/54)), non una release validata.
 
-## Risultati in breve
-
-| Hardware e profilo | Risultato riportato |
-| --- | --- |
-| M1 Max · 32 GB · Wave 15.1.7 | 8,77 FPS visibili, campione breve |
-| M5 Pro · 64 GB · Wave 10 | 41,3 FPS a regime, test del contributore |
-| Graphics V5 · M1 Max | 29 min 44 s di telemetria del mondo; 7,2 FPS mediani |
-
-Questi risultati non dimostrano 30 FPS sostenuti su M1 Max o compatibilità completa. La CI non certifica la giocabilità. [MetalWatch VI](https://metalwatch-vi.github.io/) è una valutazione esterna, non un benchmark del progetto.
-
-## Stato attuale · Wave 15.1
-
-Graphics V5 è il profilo di riferimento. Wave 13 e Wave 14.1 sono profili opzionali su `main`. Wave 15.1 è integrata su `main` come profilo sperimentale opzionale tramite la [PR #48](https://github.com/fabriziodee/3r1-MetalBridge/pull/48). Wave 16 rimane in bozza nella [PR #54](https://github.com/fabriziodee/3r1-MetalBridge/pull/54); il suo motore di esecuzione nativo non è ancora un percorso di gameplay validato.
-
-| Profilo | Stato |
-| --- | --- |
-| [Wave 13](docs/graphics-v5-wave13-correctness.md) | Sincronizzazione GPU, durata dei descriptor e completamento degli upload |
-| [Wave 14.1](docs/graphics-wave14.md) | Scheduling e budget delle texture, prewarm delle pipeline |
-| [Wave 15.1.9](https://github.com/fabriziodee/3r1-MetalBridge/pull/48) | Tracciamento delle modifiche ai descriptor, generazioni delle risorse, classificazione degli errori di pipeline, batching ordinato e traduzioni shader in memoria quando la cache rifiuta la scrittura |
-| [Wave 15.1.10](https://github.com/fabriziodee/3r1-MetalBridge/pull/48) | Preflight e protezioni di scrittura BVH sperimentali. Il costruttore rimane disattivato nella configurazione misurata |
-
-### Misure in gioco su M1 Max
-
-Le prove locali usano lo stesso salvataggio e la stessa inquadratura su M1 Max con 32 GB, D3DMetal 4.0b3, output 1920×1080, scala 67%, TAA2U e RCAS 0.20. Gli FPS contano i fotogrammi visibili distinti. Le finestre sono brevi e il numero di draw varia, quindi l'attribuzione dei risultati e le prestazioni sostenute restano da verificare.
-
-| Build | FPS visibili | Note |
+| Evidenza | Risultato | Limite |
 | --- | ---: | --- |
-| Wave 14.1 | 7,51 | Riferimento |
-| Wave 15.1.7 | 8,77 | Miglior campione del confronto |
-| Wave 15.1.8 | 8,17 e 7,51 | Esperimento sui descriptor sparsi |
-| Wave 15.1.9 | 7,99 complessivi | Due finestre a regime dopo la correzione della cache in sola lettura |
-| Wave 15.1.10 | 7,42 complessivi | Due finestre diagnostiche con il costruttore BVH disattivato |
+| M1 Max 32 GB, Wave 14.1 | 7,51 FPS visibili | Riferimento breve |
+| M1 Max, Wave 15.1.7 | 8,77 FPS visibili | Campione breve |
+| M1 Max, Wave 15.1.9 | 7,99 FPS aggregati | Due finestre |
+| M1 Max, Wave 15.1.10 | 7,42 FPS aggregati | BVH disattivato |
+| M5 Pro 64 GB, Wave 10 | 41,3 FPS a regime | Test del contributore |
+| Graphics V5, M1 Max | 7,2 FPS mediani | 29 min 44 s di telemetria del mondo |
 
-Il preflight BVH ha compilato 52 pipeline compute distinte su D3DMetal. Quattro test di attraversamento su GPU fisica sono passati contro il riferimento CPU. Per abilitare il BVH in sicurezza resta da convalidare l'intera sequenza di lettura della dimensione, allocazione e copia compattata. Gli obiettivi di 15 e 30 FPS sostenuti restano aperti. [Test e misure anonime](https://github.com/fabriziodee/3r1-MetalBridge/pull/48).
+Per il confronto M1 Max delle Wave 14–15: 1080p, scala 67%, TAA2U e RCAS 0.20; campioni brevi e draw count differenti. I risultati non dimostrano 30 FPS sostenuti, né sono direttamente comparabili con M5 Pro. [Misure e limiti](https://github.com/fabriziodee/3r1-MetalBridge/pull/48).
 
-### Salvataggi durante i benchmark
+## Requisiti e disponibilità
 
-Il profilo locale delle misure protegge il salvataggio originale e le cache in sola lettura. In quel profilo gli autosalvataggi possono essere rifiutati. Per giocare, usa una directory dati locale scrivibile inizializzata dal tuo salvataggio, con originale e cache ancora protetti. VIctory legge `VICTORY_DATA_DIR` all'avvio. Il launcher standard imposta il percorso del profilo scelto, quindi un launcher personalizzato deve impostare la directory separata dopo aver inizializzato il profilo. La configurazione locale delle misure e la copia del salvataggio restano private.
+**Build da zero non verificata:** la revisione upstream fissata non risulta disponibile (segnalazione del 5 dicembre, [issue #51](https://github.com/fabriziodee/3r1-MetalBridge/issues/51)). Non procurarsi materiale rimosso o non autorizzato. La verifica di un runtime già installato non prova la riproducibilità da sorgente.
 
-## Requisiti e avvio rapido
+Requisiti documentati: Apple Silicon, Rosetta, Xcode CLT, Homebrew, Rustup, MinGW-w64, CrossOver 26.3 e D3DMetal. Per gli ambienti già configurati e autorizzati, il controllo non avvia il titolo:
 
-- Mac Apple Silicon, Rosetta, Xcode Command Line Tools, Homebrew, Rustup e MinGW-w64.
-- CrossOver 26.3 come riferimento, con bottle Windows 10 a 64 bit e D3DMetal.
-- Installazione locale autorizzata e compatibile del gioco, DLL DXC Windows x64 dalle release ufficiali.
+    bash Play.command --check
 
-Segui il [tutorial italiano completo](docs/graphics-v5-tutorial.it.md) prima di eseguire i comandi:
-
-```bash
-git clone https://github.com/fabriziodee/3r1-MetalBridge.git
-cd 3r1-MetalBridge
-bash Setup.command
-bash Play.command --check
-bash Play.command
-```
-
-Il setup compila il runtime e salva i percorsi. Per le sessioni successive usa Play.command. I file di gioco rimangono nella posizione originale; cache e log rimangono locali. FastWine è facoltativo.
-
-Usa `--require-gptk4` con Setup.command per salvare il requisito GPTK 4 per gli avvii successivi. La stessa opzione funziona con Play.command per una singola sessione. Il launcher controlla la versione di D3DMetal selezionata e la presenza delle librerie. `Play.command --wave13 --require-gptk4 --check` indica anche se FastWine è configurato.
-
-## Architettura e profilo Graphics V5
-
-| Componente | Configurazione |
-| --- | --- |
-| Runtime | VIctory, revisione upstream fissata, due patch Graphics V5 |
-| Backend | CrossOver / D3DMetal / Rosetta AVX |
-| Profilo console | Series S |
-| Output / scala | 1920×1080 / 50% |
-| Texture | 70% predefinito; 55% per confronto |
-| Ottimizzazioni | ZeroCopy, raggruppamento copie, recupero mesh shader e texture acqua XOR |
-| FastWine | Opzionale, patch RBTree per CrossOver 26.3 |
-
-Il profilo usa l'upscaler VIctory; MetalFX interno è disattivato. Il setup registra gli hash locali, che il launcher verifica all'avvio. [Patch e verifica tecnica](docs/graphics-v5-checkpoint.md).
+[Guida IT](docs/graphics-v5-tutorial.it.md) · [Manifest e riproducibilità](docs/graphics-v5-reproducible-build.md) · [Profili sperimentali](docs/graphics-v5-experimental.md). Il setup completo resta subordinato alla disponibilità delle dipendenze autorizzate.
 
 ## Roadmap
 
-- Rendere ripetibile l'ingresso in storia, con rendering corretto e comandi reattivi.
-- Raggiungere 60 minuti consecutivi di storia ad almeno 8 FPS mediani reali, senza crash o perdita di controllo.
-- Confrontare budget texture, memoria, swap, frame time e FastWine.
-- Validare separatamente 10, 15, 20 e 30 FPS; 60 FPS resta un obiettivo aspirazionale.
-- Riprodurre su un secondo Mac Apple Silicon e verificare audio, salvataggi e transizioni.
-- Verificare lettura delle dimensioni, allocazione e copia compattata del BVH su GPU fisica prima di un confronto a BVH attivo.
+| Fase | Obiettivo | Stato |
+| --- | --- | --- |
+| P0 | Riproducibilità e disponibilità dipendenze | Bloccata |
+| P1 | Baseline e correttezza Wave 15.1 | Verifica fisica |
+| P2 | Wave 16 e integrazione nativa | Bozza |
+| P3 | Stabilità, streaming e memoria UMA | Aperto |
+| P4 | 15–30 FPS sostenuti su M1 Max | Non raggiunto |
+| P5 | Scalabilità 60 FPS | Ricerca |
 
-[Roadmap completa](ROADMAP.md) · [Progressi e prove storiche](PROGRESS.md)
+[Roadmap ingegneristica](ROADMAP.md) · [Progressi](PROGRESS.md)
 
-## Ricerca correlata · Native Metal
+## Esplora il progetto
 
-[3r1 Native Metal](https://github.com/fabriziodee/3r1-Native-Metal) è un progetto distinto di ricerca Metal ARM64. Graphics V5 rimane il percorso di riferimento VIctory / CrossOver / D3DMetal. I checkpoint e le prestazioni di Native Metal non sono funzionalità rilasciate in Graphics V5.
-
-## Documentazione e storico
-
-| Risorsa | Collegamento |
+| Risorsa | Contenuto |
 | --- | --- |
-| Installazione e troubleshooting | [Italiano](docs/graphics-v5-tutorial.it.md) / [English](docs/graphics-v5-tutorial.md) |
-| Checkpoint Graphics V5 | [Misure, patch e limiti](docs/graphics-v5-checkpoint.md) |
-| Manifest e riproducibilità del runtime | [Controllo facoltativo, in inglese](docs/graphics-v5-reproducible-build.md) |
-| Storico del progetto | [README originale archiviato](README.leonida-archive.md) |
-| Smoke test e contributi | [Test del runtime](docs/victory-macos.md) / [Contribuire](CONTRIBUTING.md) |
-| Upstream e crediti | [README upstream](README.upstream.md) |
-| Issue e CI | [Issues](https://github.com/fabriziodee/3r1-MetalBridge/issues) / [Actions](https://github.com/fabriziodee/3r1-MetalBridge/actions) |
+| [runtime/](runtime/) · [patches/](patches/) | Sorgenti e delta di compatibilità |
+| [scripts/](scripts/) · [tests/](tests/) | Launcher, controlli e fixture |
+| [docs/](docs/) | Documentazione tecnica |
+| [Wave 15](docs/graphics-wave15.md) | Profili e limiti |
+| [Wave 14.1](docs/graphics-wave14.md) | Scheduler e texture |
+| [Wave 13](docs/graphics-v5-wave13-correctness.md) | Sincronizzazione e risorse |
+| [Changelog](CHANGELOG.md) · [Contribuire](CONTRIBUTING.md) | Cronologia e collaborazione |
+| [Archivio](README.leonida-archive.md) · [Crediti upstream](README.upstream.md) | Provenienza |
 
-I risultati sintetici storici M1/M4, le prove GPU e i precedenti checkpoint sono conservati nell'archivio e in PROGRESS.md. Non equivalgono a una prova di gameplay completo; le vecchie dichiarazioni sullo stato non sostituiscono il checkpoint V5.
-
-## Contribuire
-
-Cerchiamo tester Apple Silicon: indica chip, RAM, versione macOS/CrossOver, backend, revisione, profilo, cache, durata, scena, FPS reali e frame time. Riporta menu e gameplay separatamente. Condividi solo log anonimizzati e fixture sintetiche originali. [Issue prestazioni #22](https://github.com/fabriziodee/3r1-MetalBridge/issues/22).
+Progetti complementari: [Native Metal](https://github.com/fabriziodee/3r1-Native-Metal) e [MetalX](https://github.com/fabriziodee/3r1-MetalX). Non attribuire a MetalBridge le prestazioni dei percorsi nativi separati. Tester: riportare hardware, impostazioni, revisione, durata, FPS reali e artefatti; solo riepiloghi anonimizzati. [Issue #22](https://github.com/fabriziodee/3r1-MetalBridge/issues/22).
 
 ## Crediti e licenza
 
@@ -138,7 +82,7 @@ Grazie ai contributori di Leonida e VIctory, inclusa la [revisione VIctory fissa
 
 [GPL-3.0](LICENSE) · [Crediti upstream](README.upstream.md#credits)
 
-## Aggiornamenti precedenti
+## Storico
 
 <details>
 <summary>Aggiornamenti e risultati precedenti</summary>

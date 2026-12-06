@@ -1,5 +1,7 @@
 # Documentation
 
+For current macOS research, start with the [project README](../README.md), [roadmap](../ROADMAP.md), [progress](../PROGRESS.md) and [Wave 15 notes](graphics-wave15.md). Historical format and translator notes below retain their original scope; they do not establish current compatibility.
+
 These notes record what has been measured in the local Xbox Series package and what is still open.
 The headline counts are the measured numbers at the time of the note; the linked page has the
 method, scope and caveats. No game data is included.

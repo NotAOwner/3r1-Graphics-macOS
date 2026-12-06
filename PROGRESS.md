@@ -1,4 +1,10 @@
-# macOS progress
+# Engineering progress
+
+## Wave 15.1 — 6 December 2026
+
+PR #48 is merged; Wave 15.1.7 recorded a short 8.77 visible FPS sample on M1 Max, not sustained gameplay. Wave 15.1.9 recorded 7.99 pooled FPS and 15.1.10 recorded 7.42 with BVH disabled. Wave 16 remains draft PR #54. Fresh build availability is unresolved (issue #51). See [current roadmap](ROADMAP.md) and [Wave 15 evidence](docs/graphics-wave15.md).
+
+## Historical checkpoints
 
 ## Wave 14.1 · 4 December 2026
 
@@ -6,7 +12,7 @@ The isolated `--wave14` profile builds the pinned VIctory source with the Wave 1
 
 ## Public development · 3 December 2026
 
-Yomariano's [PR #43](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/43) is merged: optional texture/MUV overrides and procedural skin example. Contributor reports 16 Rust and 11 Python skin tests passing and live M5 Pro validation; no new FPS figure. [Wave 13 / PR #44](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/44) remains draft; the Windows structural-test LF/CRLF issue has a proposed fix, with CI and full build/GPU validation pending. Keep the standard profile and Wave 12 separate.
+Yomariano's [PR #43](https://github.com/fabriziodee/3r1-Graphics-macOS/pull/43) is merged: optional texture/MUV overrides and procedural skin example. Contributor reports 16 Rust and 11 Python skin tests passing and live M5 Pro validation; no new FPS figure. [Wave 13 / PR #44](https://github.com/fabriziodee/3r1-MetalBridge/pull/44) was still draft at this historical checkpoint (subsequently merged); the Windows structural-test LF/CRLF issue has a proposed fix, with CI and full build/GPU validation pending. Keep the standard profile and Wave 12 separate.
 
 ## Graphics V10.24.1 recovery and profiling · 2 December 2026
 
