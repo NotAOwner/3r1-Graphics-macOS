@@ -1,5 +1,11 @@
 # Changelog
 
+## Documentation — 2026-12-06
+
+- Consolidate bilingual README, source navigation, research status and measurable roadmap gates.
+- Distinguish Wave 15.1 on main, Wave 16 draft and the reported fresh-build dependency blocker.
+- Documentation only; no new runtime, GPU or gameplay result claimed.
+
 ## 4 December 2026
 
 - Recovered the existing Wave 14.1 runtime and documented operator-observed HD gameplay on M1 Max; no new build or 30 FPS claim.
