@@ -69,6 +69,9 @@ mkdir -p "$STATE"
 if [ -e "$BIN" ]; then
     read_runtime
 else
+    if [ "${OFFLINE[0]:-}" != --offline ]; then
+        require_source_available "$SOURCE_REPO"
+    fi
     if [ -z "$DXC_DIR" ]; then
         [ -t 0 ] || fail 'Indica --dxc-dir.'
         read -r -p 'Cartella bin/x64 di DirectX Shader Compiler: ' DXC_DIR

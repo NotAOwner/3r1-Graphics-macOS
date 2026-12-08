@@ -39,6 +39,25 @@ BIN="$STATE/bin"
 PIN=d28238f9da092b4d6a851de01ff5191cfaf295c1
 UPSTREAM=https://github.com/Ahmet-Dedeler/VIctory.git
 
+# Fail fast, before prompting for DXC or installing toolchains, when the source
+# for a fresh build cannot be reached. Never falls back to another source.
+require_source_available() {
+    local repo=$1
+    if GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code -- "$repo" HEAD >/dev/null 2>&1; then
+        return 0
+    fi
+    printf 'Sorgente non raggiungibile: %s\n' "$repo" >&2
+    printf 'Source not reachable: %s\n' "$repo" >&2
+    if [ "$repo" = "$UPSTREAM" ]; then
+        printf 'Il repository upstream non è al momento disponibile (issue #51): una build da zero non è possibile.\n' >&2
+        printf 'The upstream repository is currently unavailable (issue #51): a fresh build is not possible.\n' >&2
+        printf 'Con un checkout locale autorizzato della revisione %s usa --source-repo.\n' "$PIN" >&2
+        printf 'With an authorized local checkout of revision %s, use --source-repo.\n' "$PIN" >&2
+    fi
+    printf 'Nessun runtime installato o modificato. / No runtime installed or modified.\n' >&2
+    fail 'Sorgente della build non disponibile / build source unavailable. See issue #51.'
+}
+
 validate_inputs() {
     case "$STATE:$BOTTLES:$CX_APP:$GAME_DIR" in
         *$'\n'*|*$'\r'*) fail 'I percorsi devono stare su una sola riga.' ;;
